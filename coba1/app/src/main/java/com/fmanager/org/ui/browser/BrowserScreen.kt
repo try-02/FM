@@ -579,10 +579,11 @@ private fun CenteredMessage(text: String) {
     }
 }
 
+@Suppress("DEPRECATION") // Icons.AutoMirrored.Filled.InsertDriveFile tidak bisa di-resolve di build ini
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     item.name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp") -> Icons.Filled.Image
-    else -> Icons.AutoMirrored.Filled.InsertDriveFile
+    else -> Icons.Filled.InsertDriveFile
 }
 
 /** Membuka file dengan app lain lewat FileProvider. */
