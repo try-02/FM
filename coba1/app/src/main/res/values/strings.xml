@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">File Manager</string>
+
+    <!-- Drawer -->
+    <string name="drawer_storage">STORAGE</string>
+    <string name="drawer_tools">TOOLS</string>
+    <string name="storage_internal">Internal storage</string>
+    <string name="trash_title">Trash</string>
+    <string name="settings_title">Settings</string>
+
+    <!-- Top bar & actions -->
+    <string name="top_menu">Menu</string>
+    <string name="top_refresh">Refresh</string>
+    <string name="top_clear">Clear selection</string>
+    <string name="top_select_all">Select all</string>
+    <string name="selected_count">%d selected</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_move">Move</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_new_folder">New folder</string>
+    <string name="clip_copy">%d item ready to copy</string>
+    <string name="clip_move">%d item ready to move</string>
+    <string name="op_cancel">Cancel operation</string>
+
+    <!-- Dialogs -->
+    <string name="delete_title">Delete %d item?</string>
+    <string name="delete_text">Move to Trash lets you restore items later. Permanent delete cannot be undone.</string>
+    <string name="delete_trash">Move to Trash</string>
+    <string name="delete_forever">Delete permanently</string>
+    <string name="rename_title">Rename</string>
+    <string name="new_folder_title">New folder</string>
+    <string name="input_name">Name</string>
+
+    <!-- States -->
+    <string name="folder_empty">This folder is empty</string>
+    <string name="read_error">Cannot read this folder</string>
+    <string name="open_error">No app can open this file</string>
+    <string name="perm_title">Allow access to all files</string>
+    <string name="perm_text">This app needs access to all files to browse storage. You can revoke it anytime in system settings.</string>
+    <string name="perm_button">Open settings</string>
+
+    <!-- Operation progress -->
+    <string name="op_copying">Copying</string>
+    <string name="op_moving">Moving</string>
+    <string name="op_trashing">Moving to Trash</string>
+    <string name="op_deleting">Deleting</string>
+
+    <!-- Snackbars -->
+    <string name="snack_trashed">%d item moved to Trash</string>
+    <string name="snack_deleted">%d item deleted</string>
+    <string name="snack_pasted">Done</string>
+    <string name="snack_renamed">Renamed</string>
+    <string name="snack_folder_created">Folder created</string>
+    <string name="snack_canceled">Operation canceled</string>
+    <string name="snack_failed">Operation failed</string>
+    <string name="snack_self_copy">Cannot copy a folder into itself</string>
+    <string name="snack_name_exists">Name already exists</string>
+    <string name="snack_busy">Another operation is running</string>
+    <string name="undo">Undo</string>
+
+    <!-- Settings -->
+    <string name="settings_theme">Theme</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="settings_dynamic">Dynamic color</string>
+    <string name="settings_dynamic_desc">Use colors from your wallpaper</string>
+    <string name="settings_amoled">Pure black (AMOLED)</string>
+    <string name="settings_amoled_desc">Black background in dark theme</string>
+    <string name="settings_hidden">Show hidden files</string>
+    <string name="settings_hidden_desc">Files and folders starting with a dot</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_desc">Follows the device language (Indonesian or English)</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_section_files">Files</string>
+    <string name="back">Back</string>
+</resources>

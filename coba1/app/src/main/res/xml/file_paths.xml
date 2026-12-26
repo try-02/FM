@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Membagikan file penyimpanan eksternal ke app lain (misalnya viewer) -->
+    <external-path name="storage_root" path="." />
+</paths>

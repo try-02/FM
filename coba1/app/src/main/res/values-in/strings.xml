@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">File Manager</string>
+
+    <!-- Drawer -->
+    <string name="drawer_storage">PENYIMPANAN</string>
+    <string name="drawer_tools">ALAT</string>
+    <string name="storage_internal">Penyimpanan internal</string>
+    <string name="trash_title">Sampah</string>
+    <string name="settings_title">Pengaturan</string>
+
+    <!-- Top bar & actions -->
+    <string name="top_menu">Menu</string>
+    <string name="top_refresh">Muat ulang</string>
+    <string name="top_clear">Batalkan pilihan</string>
+    <string name="top_select_all">Pilih semua</string>
+    <string name="selected_count">%d dipilih</string>
+    <string name="action_copy">Salin</string>
+    <string name="action_move">Pindah</string>
+    <string name="action_rename">Ganti nama</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_paste">Tempel</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_new_folder">Folder baru</string>
+    <string name="clip_copy">%d item siap disalin</string>
+    <string name="clip_move">%d item siap dipindah</string>
+    <string name="op_cancel">Batalkan operasi</string>
+
+    <!-- Dialogs -->
+    <string name="delete_title">Hapus %d item?</string>
+    <string name="delete_text">Memindahkan ke Sampah memungkinkan item dipulihkan nanti. Hapus permanen tidak bisa dibatalkan.</string>
+    <string name="delete_trash">Pindah ke Sampah</string>
+    <string name="delete_forever">Hapus permanen</string>
+    <string name="rename_title">Ganti nama</string>
+    <string name="new_folder_title">Folder baru</string>
+    <string name="input_name">Nama</string>
+
+    <!-- States -->
+    <string name="folder_empty">Folder ini kosong</string>
+    <string name="read_error">Folder tidak bisa dibaca</string>
+    <string name="open_error">Tidak ada app untuk membuka file ini</string>
+    <string name="perm_title">Izinkan akses ke semua file</string>
+    <string name="perm_text">App ini perlu akses ke semua file untuk menjelajahi penyimpanan. Izin ini bisa dicabut kapan saja di pengaturan sistem.</string>
+    <string name="perm_button">Buka pengaturan</string>
+
+    <!-- Operation progress -->
+    <string name="op_copying">Menyalin</string>
+    <string name="op_moving">Memindahkan</string>
+    <string name="op_trashing">Memindahkan ke Sampah</string>
+    <string name="op_deleting">Menghapus</string>
+
+    <!-- Snackbars -->
+    <string name="snack_trashed">%d item dipindah ke Sampah</string>
+    <string name="snack_deleted">%d item dihapus</string>
+    <string name="snack_pasted">Selesai</string>
+    <string name="snack_renamed">Nama berhasil diganti</string>
+    <string name="snack_folder_created">Folder dibuat</string>
+    <string name="snack_canceled">Operasi dibatalkan</string>
+    <string name="snack_failed">Operasi gagal</string>
+    <string name="snack_self_copy">Folder tidak bisa disalin ke dalam dirinya sendiri</string>
+    <string name="snack_name_exists">Nama sudah ada</string>
+    <string name="snack_busy">Operasi lain sedang berjalan</string>
+    <string name="undo">Urungkan</string>
+
+    <!-- Settings -->
+    <string name="settings_theme">Tema</string>
+    <string name="theme_system">Ikuti sistem</string>
+    <string name="theme_light">Terang</string>
+    <string name="theme_dark">Gelap</string>
+    <string name="settings_dynamic">Warna dinamis</string>
+    <string name="settings_dynamic_desc">Gunakan warna dari wallpaper</string>
+    <string name="settings_amoled">Hitam pekat (AMOLED)</string>
+    <string name="settings_amoled_desc">Latar hitam pada tema gelap</string>
+    <string name="settings_hidden">Tampilkan file tersembunyi</string>
+    <string name="settings_hidden_desc">File dan folder yang diawali titik</string>
+    <string name="settings_language">Bahasa</string>
+    <string name="settings_language_desc">Mengikuti bahasa perangkat (Indonesia atau Inggris)</string>
+    <string name="settings_section_appearance">Tampilan</string>
+    <string name="settings_section_files">File</string>
+    <string name="back">Kembali</string>
+</resources>

@@ -1,0 +1,602 @@
+package com.fmanager.org.ui.browser
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.webkit.MimeTypeMap
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.fmanager.org.R
+import com.fmanager.org.data.FileItem
+import com.fmanager.org.data.FileRepository
+import com.fmanager.org.util.formatDate
+import com.fmanager.org.util.formatSize
+import kotlinx.coroutines.launch
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
+    val ui by vm.ui.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    val root = FileRepository.storageRoot
+    val trash = FileRepository.trashDir
+    val atRoot = ui.current.absolutePath == root.absolutePath
+    val selecting = ui.selected.isNotEmpty()
+
+    // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan.
+    LaunchedEffect(Unit) {
+        vm.snack.collect { s ->
+            val text = context.getString(s.msg.textRes, s.count)
+            val action = if (s.undo != null) context.getString(R.string.undo) else null
+            val result = snackbar.showSnackbar(
+                message = text,
+                actionLabel = action,
+                withDismissAction = action == null,
+            )
+            if (result == SnackbarResult.ActionPerformed) s.undo?.invoke()
+        }
+    }
+
+    // Tombol Back: tutup drawer, lalu batalkan pilihan, lalu naik folder.
+    BackHandler(enabled = drawerState.isOpen || selecting || !atRoot) {
+        when {
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+            selecting -> vm.clearSelection()
+            else -> vm.goUp()
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp),
+                )
+                SectionLabel(stringResource(R.string.drawer_storage))
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.storage_internal)) },
+                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                    selected = atRoot,
+                    onClick = {
+                        vm.load(root)
+                        scope.launch { drawerState.close() }
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                SectionLabel(stringResource(R.string.drawer_tools))
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.trash_title)) },
+                    icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                    selected = ui.current == trash,
+                    onClick = {
+                        vm.load(trash)
+                        scope.launch { drawerState.close() }
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.settings_title)) },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenSettings()
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+            }
+        },
+    ) {
+        Scaffold(
+            topBar = {
+                if (selecting) {
+                    TopAppBar(
+                        title = { Text(stringResource(R.string.selected_count, ui.selected.size)) },
+                        navigationIcon = {
+                            IconButton(onClick = vm::clearSelection) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.top_clear))
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = vm::selectAll) {
+                                Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.top_select_all))
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        ),
+                    )
+                } else {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = when {
+                                    atRoot -> stringResource(R.string.storage_internal)
+                                    ui.current == trash -> stringResource(R.string.trash_title)
+                                    else -> ui.current.name
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.top_menu))
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { vm.load() }) {
+                                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.top_refresh))
+                            }
+                        },
+                    )
+                }
+            },
+            bottomBar = {
+                Column {
+                    ui.op?.let { op ->
+                        OperationBar(op, onCancel = vm::cancelOperation)
+                    }
+                    if (ui.op == null && !selecting) {
+                        ui.clipboard?.let { cb ->
+                            ClipboardBar(
+                                count = cb.files.size,
+                                move = cb.move,
+                                onCancel = vm::clearClipboard,
+                                onPaste = vm::paste,
+                            )
+                        }
+                    }
+                    if (selecting) {
+                        SelectionBar(
+                            count = ui.selected.size,
+                            onCopy = { vm.copySelection(move = false) },
+                            onMove = { vm.copySelection(move = true) },
+                            onRename = {
+                                vm.setDialog(DialogType.RENAME, File(ui.selected.first()))
+                            },
+                            onDelete = { vm.setDialog(DialogType.DELETE) },
+                        )
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = {
+                if (!selecting && ui.op == null && ui.clipboard == null) {
+                    FloatingActionButton(onClick = { vm.setDialog(DialogType.NEW_FOLDER) }) {
+                        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_new_folder))
+                    }
+                }
+            },
+        ) { padding ->
+            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+                Breadcrumb(
+                    current = ui.current,
+                    root = root,
+                    onNavigate = { vm.load(it) },
+                )
+                when {
+                    ui.readError -> CenteredMessage(stringResource(R.string.read_error))
+                    !ui.loading && ui.items.isEmpty() -> CenteredMessage(stringResource(R.string.folder_empty))
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 88.dp),
+                    ) {
+                        items(ui.items, key = { it.path }) { item ->
+                            FileRow(
+                                item = item,
+                                selected = item.path in ui.selected,
+                                selecting = selecting,
+                                onClick = {
+                                    when {
+                                        selecting -> vm.toggleSelect(item)
+                                        item.isDir -> vm.load(item.file)
+                                        else -> openWithSystem(context, item.file)
+                                    }
+                                },
+                                onLongClick = { vm.toggleSelect(item) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    when (ui.dialog) {
+        DialogType.DELETE -> DeleteDialog(
+            count = ui.selected.size,
+            onTrash = { vm.deleteSelected(permanent = false) },
+            onForever = { vm.deleteSelected(permanent = true) },
+            onDismiss = { vm.setDialog(DialogType.NONE) },
+        )
+        DialogType.RENAME -> ui.dialogTarget?.let { target ->
+            InputDialog(
+                title = stringResource(R.string.rename_title),
+                initial = target.name,
+                onConfirm = { vm.rename(target, it) },
+                onDismiss = { vm.setDialog(DialogType.NONE) },
+            )
+        }
+        DialogType.NEW_FOLDER -> InputDialog(
+            title = stringResource(R.string.new_folder_title),
+            initial = "",
+            onConfirm = vm::createFolder,
+            onDismiss = { vm.setDialog(DialogType.NONE) },
+        )
+        DialogType.NONE -> Unit
+    }
+}
+
+// ---------- Komponen kecil ----------
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun Breadcrumb(current: File, root: File, onNavigate: (File) -> Unit) {
+    val rootLabel = stringResource(R.string.storage_internal)
+    val relative = current.absolutePath.removePrefix(root.absolutePath)
+        .split('/').filter { it.isNotEmpty() }
+    val segments = mutableListOf<Pair<File, String>>(root to rootLabel)
+    var acc = root
+    relative.forEach { seg ->
+        acc = File(acc, seg)
+        segments += acc to seg
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        segments.forEachIndexed { i, (file, label) ->
+            if (i > 0) {
+                Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val isLast = i == segments.lastIndex
+            TextButton(onClick = { if (!isLast) onNavigate(file) }) {
+                Text(
+                    text = label,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isLast) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileRow(
+    item: FileItem,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val rowBg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    ListItem(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        headlineContent = {
+            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        supportingContent = {
+            Text(
+                text = if (item.isDir) formatDate(item.modified)
+                else "${formatSize(item.size)} • ${formatDate(item.modified)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+        leadingContent = {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = iconFor(item),
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        trailingContent = { if (selecting) SelectMark(selected) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    )
+}
+
+@Composable
+private fun SelectMark(selected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .then(
+                if (selected) Modifier
+                else Modifier.border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OperationBar(op: OpProgress, onCancel: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 2.dp) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(op.title),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
+            }
+            LinearProgressIndicator(
+                progress = { if (op.total == 0L) 0f else (op.done.toFloat() / op.total).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClipboardBar(count: Int, move: Boolean, onCancel: () -> Unit, onPaste: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(if (move) R.string.clip_move else R.string.clip_copy, count),
+                modifier = Modifier.weight(1f).padding(start = 4.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(onClick = onPaste) { Text(stringResource(R.string.action_paste)) }
+        }
+    }
+}
+
+@Composable
+private fun SelectionBar(
+    count: Int,
+    onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            ActionButton(Icons.Filled.ContentCopy, stringResource(R.string.action_copy), onCopy)
+            ActionButton(Icons.Filled.Folder, stringResource(R.string.action_move), onMove)
+            if (count == 1) {
+                ActionButton(Icons.Filled.Edit, stringResource(R.string.action_rename), onRename)
+            }
+            ActionButton(
+                icon = Icons.Filled.Delete,
+                label = stringResource(R.string.action_delete),
+                onClick = onDelete,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    TextButton(onClick = onClick) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, contentDescription = null, tint = tint)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+        }
+    }
+}
+
+@Composable
+private fun DeleteDialog(
+    count: Int,
+    onTrash: () -> Unit,
+    onForever: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete_title, count)) },
+        text = { Text(stringResource(R.string.delete_text)) },
+        confirmButton = {
+            TextButton(onClick = { onDismiss(); onTrash() }) { Text(stringResource(R.string.delete_trash)) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onDismiss(); onForever() }) {
+                    Text(stringResource(R.string.delete_forever), color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            }
+        },
+    )
+}
+
+@Composable
+private fun InputDialog(
+    title: String,
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text(stringResource(R.string.input_name)) },
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value) }) { Text(stringResource(android.R.string.ok)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun CenteredMessage(text: String) {
+    Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+private fun iconFor(item: FileItem): ImageVector = when {
+    item.isDir -> Icons.Filled.Folder
+    item.name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp") -> Icons.Filled.Image
+    else -> Icons.Filled.InsertDriveFile
+}
+
+/** Membuka file dengan app lain lewat FileProvider. */
+private fun openWithSystem(context: Context, file: File) {
+    try {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val mime = MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(intent, null))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.open_error, Toast.LENGTH_SHORT).show()
+    } catch (e: IllegalArgumentException) {
+        Toast.makeText(context, R.string.open_error, Toast.LENGTH_SHORT).show()
+    }
+}
