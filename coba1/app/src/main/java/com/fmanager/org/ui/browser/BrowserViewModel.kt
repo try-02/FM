@@ -24,7 +24,7 @@ import java.io.File
 import java.io.IOException
 
 /** Pesan singkat untuk snackbar. Teks diambil dari resource agar ikut bahasa perangkat. */
-enum class Msg(@StringRes val textRes: Int) {
+enum class Msg(@param:StringRes val textRes: Int) {
     TRASHED(R.string.snack_trashed),
     DELETED(R.string.snack_deleted),
     PASTED(R.string.snack_pasted),
@@ -41,7 +41,7 @@ data class Snack(val msg: Msg, val count: Int = 0, val undo: (() -> Unit)? = nul
 
 data class Clipboard(val files: List<File>, val move: Boolean)
 
-data class OpProgress(@StringRes val title: Int, val done: Long, val total: Long)
+data class OpProgress(@param:StringRes val title: Int, val done: Long, val total: Long)
 
 enum class DialogType { NONE, DELETE, RENAME, NEW_FOLDER }
 

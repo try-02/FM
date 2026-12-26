@@ -381,9 +381,6 @@ private fun FileRow(
             .fillMaxWidth()
             .background(rowBg)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        headlineContent = {
-            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
         supportingContent = {
             Text(
                 text = if (item.isDir) formatDate(item.modified)
@@ -412,7 +409,9 @@ private fun FileRow(
         },
         trailingContent = { if (selecting) SelectMark(selected) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
+    ) {
+        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable
@@ -583,7 +582,7 @@ private fun CenteredMessage(text: String) {
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     item.name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp") -> Icons.Filled.Image
-    else -> Icons.Filled.InsertDriveFile
+    else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
 
 /** Membuka file dengan app lain lewat FileProvider. */

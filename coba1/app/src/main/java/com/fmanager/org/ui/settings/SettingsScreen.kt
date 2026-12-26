@@ -61,12 +61,11 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
             ThemeMode.entries.forEach { mode ->
                 ListItem(
                     modifier = Modifier.clickable { prefs.setTheme(mode) },
-                    headlineContent = { Text(themeLabel(mode)) },
                     leadingContent = {
                         RadioButton(selected = theme == mode, onClick = { prefs.setTheme(mode) })
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
+                ) { Text(themeLabel(mode)) }
             }
 
             SectionTitle(stringResource(R.string.settings_section_appearance))
@@ -93,10 +92,9 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
 
             SectionTitle(stringResource(R.string.settings_language))
             ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_language)) },
                 supportingContent = { Text(stringResource(R.string.settings_language_desc)) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            )
+            ) { Text(stringResource(R.string.settings_language)) }
         }
     }
 }
@@ -120,11 +118,10 @@ private fun SwitchItem(
 ) {
     ListItem(
         modifier = Modifier.clickable { onChange(!checked) },
-        headlineContent = { Text(title) },
         supportingContent = { Text(description) },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    )
+    ) { Text(title) }
 }
 
 @Composable
