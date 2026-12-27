@@ -751,7 +751,6 @@ class EditorViewModel(
         }
 
     override fun onCleared() {
-        super.onCleared()
         buffers.clear()
         loadJobs.values.forEach { it.cancel() }
         loadJobs.clear()

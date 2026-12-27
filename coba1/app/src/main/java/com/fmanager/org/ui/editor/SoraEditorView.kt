@@ -1,6 +1,8 @@
 package com.fmanager.org.ui.editor
 
 import android.graphics.Typeface
+import android.os.Build
+import android.util.TypedValue
 import android.view.ViewGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -97,8 +99,7 @@ internal class SoraEditorHolder(
 
         editor.subscribeEvent(TextSizeChangeEvent::class.java) { event, _ ->
             if (released) return@subscribeEvent
-            val scaledDensity = editor.resources.displayMetrics.scaledDensity.coerceAtLeast(1f)
-            val rawSp = event.newTextSize / scaledDensity
+            val rawSp = pxToSp(editor, event.newTextSize)
             val clamped = rawSp.coerceIn(SessionStore.MIN_FONT_SP, SessionStore.MAX_FONT_SP)
             if (rawSp < SessionStore.MIN_FONT_SP - 0.1f || rawSp > SessionStore.MAX_FONT_SP + 0.1f) {
                 editor.post {
@@ -221,6 +222,16 @@ internal class SoraEditorHolder(
         onFontSizeChanged = null
         onFlushBuffer = null
         editor.release()
+    }
+
+    private fun pxToSp(editor: CodeEditor, px: Float): Float {
+        val dm = editor.resources.displayMetrics
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            TypedValue.deriveDimension(TypedValue.COMPLEX_UNIT_SP, px, dm)
+        } else {
+            val pxPerSp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 1f, dm).coerceAtLeast(1f)
+            px / pxPerSp
+        }
     }
 
     private fun buildColorScheme(p: EditorPalette): EditorColorScheme {
