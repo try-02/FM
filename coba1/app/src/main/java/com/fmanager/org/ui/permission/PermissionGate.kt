@@ -29,10 +29,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
-import android.net.Uri
 import com.fmanager.org.R
 
 /**
@@ -96,7 +96,7 @@ private fun PermissionRequest(onOpenSettings: () -> Unit) {
 }
 
 private fun openAllFilesSettings(context: Context) {
-    val pkgUri = Uri.parse("package:${context.packageName}")
+    val pkgUri = "package:${context.packageName}".toUri()
     try {
         context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri))
     } catch (e: ActivityNotFoundException) {

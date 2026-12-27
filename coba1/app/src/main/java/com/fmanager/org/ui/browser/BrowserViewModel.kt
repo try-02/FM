@@ -173,9 +173,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                 sources = files,
                 work = { report ->
                     for (f in files) {
-                        val size = FileOps.sizeOf(f)
-                        f.deleteRecursively()
-                        report(size)
+                        FileOps.deleteTree(f, report)
                     }
                 },
                 onDone = { _snack.tryEmit(Snack(Msg.DELETED, files.size)) },
@@ -187,7 +185,9 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                 title = R.string.op_trashing,
                 sources = files,
                 work = { report ->
-                    trash.mkdirs()
+                    if (!trash.isDirectory && !trash.mkdirs()) {
+                        throw IOException("Cannot create trash directory")
+                    }
                     for (f in files) {
                         val dst = FileOps.uniqueTarget(trash, "${System.currentTimeMillis()}_${f.name}")
                         FileOps.move(f, dst, report)
@@ -210,7 +210,9 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                 for ((original, trashed) in pairs) {
                     if (!trashed.exists()) continue
                     val parent = original.parentFile ?: continue
-                    parent.mkdirs()
+                    if (!parent.isDirectory && !parent.mkdirs()) {
+                        throw IOException("Cannot recreate parent directory: $parent")
+                    }
                     FileOps.move(trashed, FileOps.uniqueTarget(parent, original.name), report)
                 }
             },

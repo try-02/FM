@@ -74,6 +74,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -82,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -101,6 +103,7 @@ import java.io.File
 fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val ui by vm.ui.collectAsState()
     val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -113,8 +116,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan.
     LaunchedEffect(Unit) {
         vm.snack.collect { s ->
-            val text = context.getString(s.msg.textRes, s.count)
-            val action = if (s.undo != null) context.getString(R.string.undo) else null
+            val text = resources.getString(s.msg.textRes, s.count)
+            val action = if (s.undo != null) resources.getString(R.string.undo) else null
             val result = snackbar.showSnackbar(
                 message = text,
                 actionLabel = action,

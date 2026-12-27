@@ -1,6 +1,7 @@
 package com.fmanager.org.data
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,22 +30,22 @@ class Prefs(context: Context) {
 
     fun setTheme(mode: ThemeMode) {
         _theme.value = mode
-        sp.edit().putString(K_THEME, mode.name).apply()
+        sp.edit { putString(K_THEME, mode.name) }
     }
 
     fun setDynamicColor(on: Boolean) {
         _dynamic.value = on
-        sp.edit().putBoolean(K_DYNAMIC, on).apply()
+        sp.edit { putBoolean(K_DYNAMIC, on) }
     }
 
     fun setAmoled(on: Boolean) {
         _amoled.value = on
-        sp.edit().putBoolean(K_AMOLED, on).apply()
+        sp.edit { putBoolean(K_AMOLED, on) }
     }
 
     fun setShowHidden(on: Boolean) {
         _hidden.value = on
-        sp.edit().putBoolean(K_HIDDEN, on).apply()
+        sp.edit { putBoolean(K_HIDDEN, on) }
     }
 
     private companion object {

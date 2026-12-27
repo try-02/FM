@@ -1,6 +1,5 @@
 package com.fmanager.org.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -26,9 +25,9 @@ fun FileManagerTheme(
         ThemeMode.DARK -> true
     }
     val context = LocalContext.current
-    // minSdk 33, jadi dynamic color selalu tersedia. Tetap dijaga untuk keamanan.
+    // minSdk 33, jadi dynamic color selalu tersedia.
     var scheme: ColorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        dynamicColor ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme()
         else -> lightColorScheme()
