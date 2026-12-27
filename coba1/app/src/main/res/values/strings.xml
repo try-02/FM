@@ -42,6 +42,7 @@
     <string name="perm_title">Allow access to all files</string>
     <string name="perm_text">This app needs access to all files to browse storage. You can revoke it anytime in system settings.</string>
     <string name="perm_button">Open settings</string>
+    <string name="perm_open_error">Cannot open system settings</string>
 
     <!-- Operation progress -->
     <string name="op_copying">Copying</string>
@@ -59,6 +60,7 @@
     <string name="snack_failed">Operation failed</string>
     <string name="snack_self_copy">Cannot copy a folder into itself</string>
     <string name="snack_name_exists">Name already exists</string>
+    <string name="snack_invalid_name">Invalid name</string>
     <string name="snack_busy">Another operation is running</string>
     <string name="undo">Undo</string>
 

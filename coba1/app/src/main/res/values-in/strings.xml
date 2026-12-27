@@ -42,6 +42,7 @@
     <string name="perm_title">Izinkan akses ke semua file</string>
     <string name="perm_text">App ini perlu akses ke semua file untuk menjelajahi penyimpanan. Izin ini bisa dicabut kapan saja di pengaturan sistem.</string>
     <string name="perm_button">Buka pengaturan</string>
+    <string name="perm_open_error">Pengaturan sistem tidak bisa dibuka</string>
 
     <!-- Operation progress -->
     <string name="op_copying">Menyalin</string>
@@ -59,6 +60,7 @@
     <string name="snack_failed">Operasi gagal</string>
     <string name="snack_self_copy">Folder tidak bisa disalin ke dalam dirinya sendiri</string>
     <string name="snack_name_exists">Nama sudah ada</string>
+    <string name="snack_invalid_name">Nama tidak valid</string>
     <string name="snack_busy">Operasi lain sedang berjalan</string>
     <string name="undo">Urungkan</string>
 

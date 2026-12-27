@@ -1,5 +1,6 @@
 package com.fmanager.org.ui.browser
 
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -22,6 +23,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.Locale
 
 /** Pesan singkat untuk snackbar. Teks diambil dari resource agar ikut bahasa perangkat. */
 enum class Msg(@param:StringRes val textRes: Int) {
@@ -34,6 +39,7 @@ enum class Msg(@param:StringRes val textRes: Int) {
     FAILED(R.string.snack_failed),
     SELF_COPY(R.string.snack_self_copy),
     NAME_EXISTS(R.string.snack_name_exists),
+    INVALID_NAME(R.string.snack_invalid_name),
     BUSY(R.string.snack_busy),
 }
 
@@ -52,7 +58,6 @@ data class BrowserUi(
     val readError: Boolean = false,
     val selected: Set<String> = emptySet(),
     val clipboard: Clipboard? = null,
-    val op: OpProgress? = null,
     val dialog: DialogType = DialogType.NONE,
     val dialogTarget: File? = null,
 )
@@ -62,11 +67,19 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
     private val _ui = MutableStateFlow(BrowserUi())
     val ui: StateFlow<BrowserUi> = _ui.asStateFlow()
 
+    // Dipisah dari BrowserUi agar pembaruan progres tidak merekomposisi seluruh BrowserScreen.
+    private val _op = MutableStateFlow<OpProgress?>(null)
+    val op: StateFlow<OpProgress?> = _op.asStateFlow()
+
+    private val _opActive = MutableStateFlow(false)
+    val opActive: StateFlow<Boolean> = _opActive.asStateFlow()
+
     private val _snack = MutableSharedFlow<Snack>(extraBufferCapacity = 8)
     val snack: SharedFlow<Snack> = _snack.asSharedFlow()
 
     private var loadJob: Job? = null
     private var opJob: Job? = null
+    private var lastLocale: Locale = Locale.getDefault()
 
     private val rootPath: String get() = FileRepository.storageRoot.absolutePath
 
@@ -79,6 +92,12 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
 
     // ---------- Navigasi ----------
 
+    fun refreshIfLocaleChanged(locale: Locale) {
+        if (lastLocale == locale) return
+        lastLocale = locale
+        load(_ui.value.current)
+    }
+
     fun load(dir: File = _ui.value.current) {
         loadJob?.cancel()
         _ui.update { s ->
@@ -89,11 +108,14 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                 selected = if (dir == s.current) s.selected else emptySet(),
             )
         }
+        val locale = lastLocale
         loadJob = viewModelScope.launch {
             try {
-                val items = FileRepository.list(dir, prefs.showHidden.value)
+                val items = FileRepository.list(dir, prefs.showHidden.value, locale)
                 _ui.update { it.copy(items = items, loading = false) }
             } catch (e: IOException) {
+                _ui.update { it.copy(items = emptyList(), loading = false, readError = true) }
+            } catch (e: SecurityException) {
                 _ui.update { it.copy(items = emptyList(), loading = false, readError = true) }
             }
         }
@@ -134,21 +156,28 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
     fun clearClipboard() = _ui.update { it.copy(clipboard = null) }
 
     fun paste() {
+        if (isBusy()) return
         val cb = _ui.value.clipboard ?: return
         val dstDir = _ui.value.current
-        val dstCanon = dstDir.canonicalPath
-        // Cegah menyalin folder ke dalam dirinya sendiri (akan berulang tanpa henti)
-        val invalid = cb.files.any { src ->
-            src.isDirectory && (dstCanon == src.canonicalPath || dstCanon.startsWith(src.canonicalPath + File.separator))
-        }
-        if (invalid) {
-            _snack.tryEmit(Snack(Msg.SELF_COPY))
-            return
-        }
-        _ui.update { it.copy(clipboard = null) }
         runOp(
             title = if (cb.move) R.string.op_moving else R.string.op_copying,
             sources = cb.files,
+            validate = {
+                // Validasi di thread IO agar tidak memblokir main thread.
+                val dstCanon = dstDir.canonicalPath
+                val invalid = cb.files.any { src ->
+                    if (!Files.isDirectory(src.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        false
+                    } else {
+                        val srcCanon = src.canonicalPath
+                        dstCanon == srcCanon || dstCanon.startsWith(srcCanon + File.separator)
+                    }
+                }
+                if (invalid) Msg.SELF_COPY else null
+            },
+            onAccepted = {
+                _ui.update { s -> if (s.clipboard === cb) s.copy(clipboard = null) else s }
+            },
             work = { report ->
                 for (src in cb.files) {
                     if (cb.move && src.parentFile?.absolutePath == dstDir.absolutePath) continue
@@ -163,6 +192,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
     // ---------- Hapus ----------
 
     fun deleteSelected(permanent: Boolean) {
+        if (isBusy()) return
         val files = selectedFiles()
         if (files.isEmpty()) return
         setDialog(DialogType.NONE)
@@ -224,21 +254,45 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
 
     fun rename(target: File, newName: String) {
         setDialog(DialogType.NONE)
+        if (isBusy()) return
         val name = newName.trim()
         val parent = target.parentFile ?: return
         if (name.isEmpty() || name == target.name) return
-        val dst = File(parent, name)
-        if (dst.exists()) {
-            _snack.tryEmit(Snack(Msg.NAME_EXISTS))
+        if (!isValidEntryName(name)) {
+            _snack.tryEmit(Snack(Msg.INVALID_NAME))
             return
         }
-        clearSelection()
-        viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { target.renameTo(dst) }
-            if (ok) {
-                _snack.tryEmit(Snack(Msg.RENAMED))
-                load(_ui.value.current)
-            } else {
+        val dir = _ui.value.current
+        opJob = viewModelScope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    val dst = File(parent, name)
+                    val dstPath = dst.toPath()
+                    if (Files.exists(dstPath, LinkOption.NOFOLLOW_LINKS)) {
+                        val targetPath = target.toPath()
+                        val sameFile = !Files.isSymbolicLink(dstPath) &&
+                            !Files.isSymbolicLink(targetPath) &&
+                            try {
+                                Files.isSameFile(targetPath, dstPath)
+                            } catch (_: IOException) {
+                                false
+                            }
+                        if (!sameFile) {
+                            return@withContext Msg.NAME_EXISTS
+                        }
+                    }
+                    if (target.renameTo(dst)) Msg.RENAMED else Msg.FAILED
+                }
+                _snack.tryEmit(Snack(outcome))
+                if (outcome == Msg.RENAMED && _ui.value.current == dir) {
+                    clearSelection()
+                    load(dir)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                _snack.tryEmit(Snack(Msg.FAILED))
+            } catch (_: SecurityException) {
                 _snack.tryEmit(Snack(Msg.FAILED))
             }
         }
@@ -246,20 +300,34 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
 
     fun createFolder(name: String) {
         setDialog(DialogType.NONE)
+        if (isBusy()) return
         val folderName = name.trim()
         if (folderName.isEmpty()) return
-        val dir = _ui.value.current
-        val target = File(dir, folderName)
-        if (target.exists()) {
-            _snack.tryEmit(Snack(Msg.NAME_EXISTS))
+        if (!isValidEntryName(folderName)) {
+            _snack.tryEmit(Snack(Msg.INVALID_NAME))
             return
         }
-        viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { target.mkdir() }
-            if (ok) {
-                _snack.tryEmit(Snack(Msg.FOLDER_CREATED))
-                load(dir)
-            } else {
+        val dir = _ui.value.current
+        opJob = viewModelScope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    val target = File(dir, folderName)
+                    try {
+                        Files.createDirectory(target.toPath())
+                        Msg.FOLDER_CREATED
+                    } catch (_: FileAlreadyExistsException) {
+                        Msg.NAME_EXISTS
+                    }
+                }
+                _snack.tryEmit(Snack(outcome))
+                if (outcome == Msg.FOLDER_CREATED && _ui.value.current == dir) {
+                    load(dir)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                _snack.tryEmit(Snack(Msg.FAILED))
+            } catch (_: SecurityException) {
                 _snack.tryEmit(Snack(Msg.FAILED))
             }
         }
@@ -274,6 +342,21 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
         opJob?.cancel()
     }
 
+    private fun isBusy(): Boolean {
+        if (opJob?.isActive == true) {
+            _snack.tryEmit(Snack(Msg.BUSY))
+            return true
+        }
+        return false
+    }
+
+    private fun isValidEntryName(name: String): Boolean =
+        name.isNotEmpty() &&
+            name != "." &&
+            name != ".." &&
+            '/' !in name &&
+            '\u0000' !in name
+
     /**
      * Menjalankan pekerjaan file di thread IO dengan progres yang dibatasi (maks. 10 kali per detik)
      * agar UI tidak dibanjiri pembaruan saat menyalin file besar.
@@ -281,27 +364,37 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
     private fun runOp(
         @StringRes title: Int,
         sources: List<File>,
+        validate: (suspend () -> Msg?)? = null,
+        onAccepted: (() -> Unit)? = null,
         work: suspend ((Long) -> Unit) -> Unit,
         onDone: () -> Unit,
     ) {
-        if (opJob?.isActive == true) {
-            _snack.tryEmit(Snack(Msg.BUSY))
-            return
-        }
+        if (isBusy()) return
         opJob = viewModelScope.launch {
+            var accepted = false
             try {
+                if (validate != null) {
+                    val errorMsg = withContext(Dispatchers.IO) { validate() }
+                    if (errorMsg != null) {
+                        _snack.tryEmit(Snack(errorMsg))
+                        return@launch
+                    }
+                }
+                accepted = true
+                onAccepted?.invoke()
                 val total = withContext(Dispatchers.IO) { sources.sumOf { FileOps.sizeOf(it) } }
-                _ui.update { it.copy(op = OpProgress(title, 0L, total)) }
+                _opActive.value = true
+                _op.value = OpProgress(title, 0L, total)
                 var done = 0L
                 var lastEmit = 0L
                 withContext(Dispatchers.IO) {
                     work { n ->
                         done += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 100) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (lastEmit == 0L || now - lastEmit >= 100) {
                             lastEmit = now
                             val snapshot = done
-                            _ui.update { s -> s.copy(op = s.op?.copy(done = snapshot)) }
+                            _op.update { it?.copy(done = snapshot) }
                         }
                     }
                 }
@@ -312,8 +405,11 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
             } catch (e: Exception) {
                 _snack.tryEmit(Snack(Msg.FAILED))
             } finally {
-                _ui.update { it.copy(op = null) }
-                load(_ui.value.current)
+                _op.value = null
+                _opActive.value = false
+                if (accepted) {
+                    load(_ui.value.current)
+                }
             }
         }
     }

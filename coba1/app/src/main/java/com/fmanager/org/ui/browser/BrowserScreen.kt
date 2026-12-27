@@ -93,25 +93,33 @@ import androidx.core.content.FileProvider
 import com.fmanager.org.R
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileRepository
-import com.fmanager.org.util.formatDate
-import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
+
+private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val ui by vm.ui.collectAsState()
+    val opActive by vm.opActive.collectAsState()
     val context = LocalContext.current
     val resources by rememberUpdatedState(LocalResources.current)
+    val locale = resources.configuration.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
-    val root = FileRepository.storageRoot
-    val trash = FileRepository.trashDir
+    val root = remember { FileRepository.storageRoot }
+    val trash = remember { FileRepository.trashDir }
     val atRoot = ui.current.absolutePath == root.absolutePath
+    val atTrash = ui.current.absolutePath == trash.absolutePath
     val selecting = ui.selected.isNotEmpty()
+
+    LaunchedEffect(locale) {
+        vm.refreshIfLocaleChanged(locale)
+    }
 
     // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan.
     LaunchedEffect(Unit) {
@@ -160,7 +168,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.trash_title)) },
                     icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                    selected = ui.current == trash,
+                    selected = atTrash,
                     onClick = {
                         vm.load(trash)
                         scope.launch { drawerState.close() }
@@ -205,7 +213,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             Text(
                                 text = when {
                                     atRoot -> stringResource(R.string.storage_internal)
-                                    ui.current == trash -> stringResource(R.string.trash_title)
+                                    atTrash -> stringResource(R.string.trash_title)
                                     else -> ui.current.name
                                 },
                                 maxLines = 1,
@@ -227,10 +235,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             },
             bottomBar = {
                 Column {
-                    ui.op?.let { op ->
-                        OperationBar(op, onCancel = vm::cancelOperation)
-                    }
-                    if (ui.op == null && !selecting) {
+                    OperationBarSlot(vm)
+                    if (!opActive && !selecting) {
                         ui.clipboard?.let { cb ->
                             ClipboardBar(
                                 count = cb.files.size,
@@ -255,7 +261,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             },
             snackbarHost = { SnackbarHost(snackbar) },
             floatingActionButton = {
-                if (!selecting && ui.op == null && ui.clipboard == null) {
+                if (!selecting && !opActive && ui.clipboard == null) {
                     FloatingActionButton(onClick = { vm.setDialog(DialogType.NEW_FOLDER) }) {
                         Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_new_folder))
                     }
@@ -275,7 +281,11 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 88.dp),
                     ) {
-                        items(ui.items, key = { it.path }) { item ->
+                        items(
+                            items = ui.items,
+                            key = { it.path },
+                            contentType = { it.isDir },
+                        ) { item ->
                             FileRow(
                                 item = item,
                                 selected = item.path in ui.selected,
@@ -324,6 +334,14 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 // ---------- Komponen kecil ----------
 
 @Composable
+private fun OperationBarSlot(vm: BrowserViewModel) {
+    val op by vm.op.collectAsState()
+    op?.let { progress ->
+        OperationBar(progress, onCancel = vm::cancelOperation)
+    }
+}
+
+@Composable
 private fun SectionLabel(text: String) {
     Text(
         text = text,
@@ -336,13 +354,17 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun Breadcrumb(current: File, root: File, onNavigate: (File) -> Unit) {
     val rootLabel = stringResource(R.string.storage_internal)
-    val relative = current.absolutePath.removePrefix(root.absolutePath)
-        .split('/').filter { it.isNotEmpty() }
-    val segments = mutableListOf<Pair<File, String>>(root to rootLabel)
-    var acc = root
-    relative.forEach { seg ->
-        acc = File(acc, seg)
-        segments += acc to seg
+    val segments = remember(current.absolutePath, root.absolutePath, rootLabel) {
+        val relative = current.absolutePath.removePrefix(root.absolutePath)
+            .split('/').filter { it.isNotEmpty() }
+        buildList(relative.size + 1) {
+            add(root to rootLabel)
+            var acc = root
+            relative.forEach { seg ->
+                acc = File(acc, seg)
+                add(acc to seg)
+            }
+        }
     }
     Row(
         modifier = Modifier
@@ -386,8 +408,8 @@ private fun FileRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         supportingContent = {
             Text(
-                text = if (item.isDir) formatDate(item.modified)
-                else "${formatSize(item.size)} • ${formatDate(item.modified)}",
+                text = if (item.isDir) item.dateText
+                else "${item.sizeText} • ${item.dateText}",
                 style = MaterialTheme.typography.bodySmall,
             )
         },
@@ -585,7 +607,7 @@ private fun CenteredMessage(text: String) {
 @Suppress("DEPRECATION") // Icons.AutoMirrored.Filled.InsertDriveFile tidak bisa di-resolve di build ini
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
-    item.name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "gif", "webp") -> Icons.Filled.Image
+    item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS -> Icons.Filled.Image
     else -> Icons.Filled.InsertDriveFile
 }
 
@@ -594,14 +616,16 @@ private fun openWithSystem(context: Context, file: File) {
     try {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val mime = MimeTypeMap.getSingleton()
-            .getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+            .getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT)) ?: "*/*"
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         context.startActivity(Intent.createChooser(intent, null))
-    } catch (e: ActivityNotFoundException) {
+    } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, R.string.open_error, Toast.LENGTH_SHORT).show()
-    } catch (e: IllegalArgumentException) {
+    } catch (_: IllegalArgumentException) {
+        Toast.makeText(context, R.string.open_error, Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
         Toast.makeText(context, R.string.open_error, Toast.LENGTH_SHORT).show()
     }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Environment
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -97,10 +98,20 @@ private fun PermissionRequest(onOpenSettings: () -> Unit) {
 
 private fun openAllFilesSettings(context: Context) {
     val pkgUri = "package:${context.packageName}".toUri()
+    val perAppIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri)
+    val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
     try {
-        context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri))
-    } catch (e: ActivityNotFoundException) {
+        context.startActivity(perAppIntent)
+    } catch (_: ActivityNotFoundException) {
         // Perangkat tidak mendukung halaman per-app, buka daftar umum.
-        context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        try {
+            context.startActivity(fallbackIntent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.perm_open_error, Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(context, R.string.perm_open_error, Toast.LENGTH_SHORT).show()
+        }
+    } catch (_: SecurityException) {
+        Toast.makeText(context, R.string.perm_open_error, Toast.LENGTH_SHORT).show()
     }
 }
