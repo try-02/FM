@@ -1,0 +1,32 @@
+{
+  "name": "Smali",
+  "scopeName": "source.smali",
+  "patterns": [
+    { "name": "comment.line.number-sign.smali", "match": "#.*$" },
+    {
+      "name": "string.quoted.double.smali",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.smali", "match": "\\\\." }
+      ]
+    },
+    { "name": "string.quoted.single.smali", "begin": "'", "end": "'|$" },
+    {
+      "name": "keyword.control.directive.smali",
+      "match": "\\.(class|super|source|implements|field|end field|method|end method|locals|registers|param|end param|annotation|end annotation|subannotation|end subannotation|prologue|line|local|end local|restart local|catch|catchall|array-data|end array-data|packed-switch|end packed-switch|sparse-switch|end sparse-switch)\\b"
+    },
+    {
+      "name": "storage.modifier.smali",
+      "match": "\\b(public|private|protected|static|final|synchronized|bridge|varargs|native|abstract|strictfp|synthetic|constructor|declared-synchronized|interface|enum|annotation|transient|volatile)\\b"
+    },
+    {
+      "name": "keyword.control.opcode.smali",
+      "match": "\\b(nop|move(?:-result(?:-wide|-object)?|-exception|-wide(?:/from16|/16)?|-object(?:/from16|/16)?|/from16|/16)?|return(?:-void|-wide|-object)?|const(?:/4|/16|/high16|-wide(?:/16|/32|/high16)?|-string(?:/jumbo)?|-class)?|monitor-(?:enter|exit)|check-cast|instance-of|array-length|new-(?:instance|array)|filled-new-array(?:/range)?|fill-array-data|throw|goto(?:/16|/32)?|(?:packed|sparse)-switch|cmp[lg]-(?:float|double)|cmp-long|if-(?:eq|ne|lt|ge|gt|le)z?|[ais](?:get|put)(?:-(?:wide|object|boolean|byte|char|short))?|invoke-(?:virtual|super|direct|static|interface|polymorphic|custom)(?:/range)?|(?:neg|not)-(?:int|long|float|double)|(?:int|long|float|double)-to-(?:int|long|float|double)|(?:add|sub|mul|div|rem|and|or|xor|shl|shr|ushr)-(?:int|long|float|double)(?:/2addr|/lit16|/lit8)?)\\b"
+    },
+    { "name": "entity.name.type.smali", "match": "L[A-Za-z0-9_$/-]+;" },
+    { "name": "variable.parameter.register.smali", "match": "\\b[vp][0-9]+\\b" },
+    { "name": "constant.numeric.smali", "match": "-?0[xX][0-9A-Fa-f]+[lLtTsS]?\\b|\\b-?[0-9]+\\b" },
+    { "name": "constant.language.smali", "match": "\\b(true|false|null)\\b" }
+  ]
+}

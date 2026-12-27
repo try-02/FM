@@ -6,16 +6,27 @@ import android.util.TypedValue
 import android.view.ViewGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.ColorUtils
 import com.fmanager.org.data.SessionStore
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.TextSizeChangeEvent
+import io.github.rosemoe.sora.lang.EmptyLanguage
+import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
+import io.github.rosemoe.sora.langs.textmate.TextMateLanguage
+import io.github.rosemoe.sora.langs.textmate.registry.GrammarRegistry
+import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
@@ -37,6 +48,12 @@ class SoraEditorController {
     fun insertSymbol(symbol: String) {
         holder?.insertSymbol(symbol)
     }
+
+    fun replaceRange(startIndex: Int, endIndex: Int, replacement: String): Boolean =
+        holder?.replaceRange(startIndex, endIndex, replacement) == true
+
+    fun replaceAllText(newText: String): Boolean =
+        holder?.replaceAllText(newText) == true
 
     fun flush() {
         holder?.flushToCallback()
@@ -68,6 +85,10 @@ internal class SoraEditorHolder(
     var appliedReadOnly: Boolean? = null
     var appliedFontSp: Float = Float.NaN
     var appliedPalette: EditorPalette? = null
+    var appliedScope: String? = null
+    var appliedSyntaxEnabled: Boolean = false
+    var appliedTextMateScheme: Boolean = false
+    var lastSearchJumpVersion: Int = 0
 
     private var onContentMutated: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
     private var onUndoRedoChanged: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
@@ -126,10 +147,56 @@ internal class SoraEditorHolder(
         this.onFlushBuffer = onFlushBuffer
     }
 
-    fun applyPalette(palette: EditorPalette) {
-        if (released || appliedPalette == palette) return
-        appliedPalette = palette
-        editor.colorScheme = buildColorScheme(palette)
+    fun applyAppearanceAndLanguage(
+        palette: EditorPalette,
+        scopeName: String?,
+        syntaxEnabled: Boolean,
+        textMateReady: Boolean,
+    ) {
+        if (released) return
+        val wantTextMate = syntaxEnabled && textMateReady && scopeName != null
+
+        if (wantTextMate) {
+            if (!appliedTextMateScheme || appliedPalette != palette) {
+                TextMateSetup.setDarkMode(palette.isDark)
+                val scheme = try {
+                    TextMateColorScheme.create(ThemeRegistry.getInstance())
+                } catch (_: Exception) {
+                    if (palette.isDark) SchemeDarcula() else EditorColorScheme()
+                }
+                applyMaterialChrome(scheme, palette)
+                editor.colorScheme = scheme
+                appliedPalette = palette
+                appliedTextMateScheme = scheme is TextMateColorScheme
+            }
+            if (!appliedSyntaxEnabled || appliedScope != scopeName) {
+                val lang = if (GrammarRegistry.getInstance().findGrammar(scopeName) != null) {
+                    try {
+                        TextMateLanguage.create(scopeName, false)
+                    } catch (_: Exception) {
+                        EmptyLanguage()
+                    }
+                } else {
+                    EmptyLanguage()
+                }
+                editor.setEditorLanguage(lang)
+                appliedSyntaxEnabled = lang is TextMateLanguage
+                appliedScope = if (lang is TextMateLanguage) scopeName else null
+            }
+        } else {
+            if (appliedSyntaxEnabled || appliedScope != null) {
+                editor.setEditorLanguage(EmptyLanguage())
+                appliedSyntaxEnabled = false
+                appliedScope = null
+            }
+            if (appliedTextMateScheme || appliedPalette != palette) {
+                val scheme = if (palette.isDark) SchemeDarcula() else EditorColorScheme()
+                applyMaterialChrome(scheme, palette)
+                editor.colorScheme = scheme
+                appliedPalette = palette
+                appliedTextMateScheme = false
+            }
+        }
     }
 
     fun applyContentIfNeeded(
@@ -183,6 +250,25 @@ internal class SoraEditorHolder(
         }
     }
 
+    fun applySearchJumpIfNeeded(jumpVersion: Int, match: SearchMatch?) {
+        if (released || lastSearchJumpVersion == jumpVersion) return
+        lastSearchJumpVersion = jumpVersion
+        if (match == null) return
+
+        editor.post {
+            if (released) return@post
+            val content = editor.text
+            val lines = content.lineCount
+            if (lines <= 0) return@post
+            val sLine = match.startLine.coerceIn(0, lines - 1)
+            val eLine = match.endLine.coerceIn(sLine, lines - 1)
+            val sCol = match.startColumn.coerceIn(0, content.getColumnCount(sLine))
+            val eCol = match.endColumn.coerceIn(0, content.getColumnCount(eLine))
+            editor.setSelectionRegion(sLine, sCol, eLine, eCol)
+            editor.ensureSelectionVisible()
+        }
+    }
+
     fun undo() {
         if (released || !editor.isEditable) return
         if (editor.canUndo()) {
@@ -205,6 +291,23 @@ internal class SoraEditorHolder(
         onContentMutated?.invoke(editor.canUndo(), editor.canRedo())
     }
 
+    fun replaceRange(startIndex: Int, endIndex: Int, replacement: String): Boolean {
+        if (released || !editor.isEditable) return false
+        val content = editor.text
+        if (startIndex < 0 || endIndex > content.length || startIndex > endIndex) return false
+        content.replace(startIndex, endIndex, replacement)
+        flushToCallback()
+        return true
+    }
+
+    fun replaceAllText(newText: String): Boolean {
+        if (released || !editor.isEditable) return false
+        val content = editor.text
+        content.replace(0, content.length, newText)
+        flushToCallback()
+        return true
+    }
+
     fun flushToCallback() {
         if (released) return
         val tabId = currentTabId ?: return
@@ -221,6 +324,8 @@ internal class SoraEditorHolder(
         onUndoRedoChanged = null
         onFontSizeChanged = null
         onFlushBuffer = null
+        // Matikan language sebelum release agar thread analyzer latar berhenti bersih (issue #792).
+        editor.setEditorLanguage(EmptyLanguage())
         editor.release()
     }
 
@@ -234,8 +339,7 @@ internal class SoraEditorHolder(
         }
     }
 
-    private fun buildColorScheme(p: EditorPalette): EditorColorScheme {
-        val scheme = if (p.isDark) SchemeDarcula() else EditorColorScheme()
+    private fun applyMaterialChrome(scheme: EditorColorScheme, p: EditorPalette) {
         val bg = p.background or 0xFF000000.toInt()
         val accent = p.primary or 0xFF000000.toInt()
         val text = p.text or 0xFF000000.toInt()
@@ -270,10 +374,11 @@ internal class SoraEditorHolder(
         scheme.setColor(EditorColorScheme.LINE_NUMBER_PANEL_TEXT, text)
         scheme.setColor(EditorColorScheme.TEXT_ACTION_WINDOW_BACKGROUND, p.panel)
         scheme.setColor(EditorColorScheme.TEXT_ACTION_WINDOW_ICON_COLOR, text)
-        scheme.setColor(EditorColorScheme.TEXT_NORMAL, text)
-        scheme.setColor(EditorColorScheme.IDENTIFIER_NAME, text)
-        scheme.setColor(EditorColorScheme.IDENTIFIER_VAR, text)
-        return scheme
+        if (scheme !is TextMateColorScheme) {
+            scheme.setColor(EditorColorScheme.TEXT_NORMAL, text)
+            scheme.setColor(EditorColorScheme.IDENTIFIER_NAME, text)
+            scheme.setColor(EditorColorScheme.IDENTIFIER_VAR, text)
+        }
     }
 }
 
@@ -281,18 +386,32 @@ internal class SoraEditorHolder(
 fun SoraEditorView(
     controller: SoraEditorController,
     tabId: String,
+    fileName: String,
     loadToken: String,
     text: String,
     initialLine: Int,
     wordWrap: Boolean,
     readOnly: Boolean,
+    syntaxHighlighting: Boolean,
     fontSizeSp: Float,
+    searchJumpVersion: Int,
+    activeSearchMatch: SearchMatch?,
     onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     onFontSizeChanged: (Float) -> Unit,
     onFlushBuffer: (tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val appContext = LocalContext.current.applicationContext
+    val scopeName = remember(fileName) { TextMateSetup.scopeForFileName(fileName) }
+    var textMateReady by remember { mutableStateOf(TextMateSetup.isInitialized) }
+
+    LaunchedEffect(syntaxHighlighting, scopeName) {
+        if (syntaxHighlighting && scopeName != null && !textMateReady) {
+            textMateReady = TextMateSetup.ensureInitialized(appContext)
+        }
+    }
+
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.background.luminance() < 0.5f
     val palette = EditorPalette(
@@ -341,7 +460,12 @@ fun SoraEditorView(
                 },
             )
             controller.holder = holder
-            holder.applyPalette(palette)
+            holder.applyAppearanceAndLanguage(
+                palette = palette,
+                scopeName = scopeName,
+                syntaxEnabled = syntaxHighlighting,
+                textMateReady = textMateReady,
+            )
             holder.applyContentIfNeeded(
                 tabId = tabId,
                 loadToken = loadToken,
@@ -352,6 +476,10 @@ fun SoraEditorView(
                 wordWrap = wordWrap,
                 readOnly = readOnly,
                 fontSizeSp = fontSizeSp,
+            )
+            holder.applySearchJumpIfNeeded(
+                jumpVersion = searchJumpVersion,
+                match = activeSearchMatch,
             )
         },
         onRelease = { editor ->

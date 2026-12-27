@@ -1,0 +1,36 @@
+{
+  "name": "XML",
+  "scopeName": "text.xml",
+  "patterns": [
+    { "name": "comment.block.xml", "begin": "<!--", "end": "-->" },
+    { "name": "string.unquoted.cdata.xml", "begin": "<!\\[CDATA\\[", "end": "\\]\\]>" },
+    {
+      "name": "meta.tag.preprocessor.xml",
+      "begin": "<\\?",
+      "end": "\\?>",
+      "patterns": [
+        { "name": "entity.other.attribute-name.xml", "match": "\\b[A-Za-z_:][A-Za-z0-9_.:-]*\\b(?=\\s*=)" },
+        { "name": "string.quoted.double.xml", "begin": "\"", "end": "\"" },
+        { "name": "string.quoted.single.xml", "begin": "'", "end": "'" }
+      ]
+    },
+    {
+      "name": "meta.tag.xml",
+      "begin": "(</?)([A-Za-z_:][A-Za-z0-9_.:-]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.xml" },
+        "2": { "name": "entity.name.tag.xml" }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.xml" }
+      },
+      "patterns": [
+        { "name": "entity.other.attribute-name.xml", "match": "\\b[A-Za-z_:][A-Za-z0-9_.:-]*(?=\\s*=)" },
+        { "name": "string.quoted.double.xml", "begin": "\"", "end": "\"" },
+        { "name": "string.quoted.single.xml", "begin": "'", "end": "'" }
+      ]
+    },
+    { "name": "constant.character.entity.xml", "match": "&[A-Za-z0-9#x]+;" }
+  ]
+}

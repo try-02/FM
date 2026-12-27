@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -136,7 +137,11 @@ private fun AppRoot(container: AppContainer) {
 
         LaunchedEffect(Unit) {
             editorVm.snack.collect { msg ->
-                val text = resources.getString(msg.textRes)
+                val text = if (msg.isPlural) {
+                    resources.getQuantityString(msg.textRes, msg.count, msg.count)
+                } else {
+                    resources.getString(msg.textRes)
+                }
                 if (screen == Screen.EDITOR) {
                     editorSnackbar.showSnackbar(
                         message = text,
@@ -364,7 +369,7 @@ private fun RowDismissButtons(
     onCancel: () -> Unit,
     onDiscard: () -> Unit,
 ) {
-    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         TextButton(onClick = onCancel) { Text(cancelLabel) }
         TextButton(onClick = onDiscard) {
             Text(discardLabel, color = MaterialTheme.colorScheme.error)

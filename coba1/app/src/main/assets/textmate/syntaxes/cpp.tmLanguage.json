@@ -1,0 +1,41 @@
+{
+  "name": "C/C++",
+  "scopeName": "source.cpp",
+  "patterns": [
+    { "name": "comment.line.double-slash.cpp", "match": "//.*$" },
+    { "name": "comment.block.cpp", "begin": "/\\*", "end": "\\*/" },
+    { "name": "keyword.control.preprocessor.cpp", "match": "^\\s*#[A-Za-z_]+" },
+    {
+      "name": "string.quoted.double.cpp",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.cpp", "match": "\\\\." }
+      ]
+    },
+    {
+      "name": "string.quoted.single.cpp",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        { "name": "constant.character.escape.cpp", "match": "\\\\." }
+      ]
+    },
+    {
+      "name": "keyword.control.cpp",
+      "match": "\\b(if|else|switch|case|default|for|while|do|break|continue|return|goto|throw|try|catch|new|delete|sizeof|alignof|decltype|using|namespace|template|typename|concept|requires|co_await|co_yield|co_return)\\b"
+    },
+    {
+      "name": "storage.type.cpp",
+      "match": "\\b(class|struct|union|enum|typedef|auto|void|bool|char|wchar_t|char8_t|char16_t|char32_t|short|int|long|signed|unsigned|float|double|size_t|int8_t|int16_t|int32_t|int64_t|uint8_t|uint16_t|uint32_t|uint64_t)\\b"
+    },
+    {
+      "name": "storage.modifier.cpp",
+      "match": "\\b(const|constexpr|consteval|constinit|volatile|mutable|static|extern|inline|virtual|override|final|explicit|friend|public|private|protected|noexcept)\\b"
+    },
+    { "name": "constant.language.cpp", "match": "\\b(true|false|nullptr|NULL|this)\\b" },
+    { "name": "constant.numeric.cpp", "match": "\\b(0[xXbB][0-9A-Fa-f']+|[0-9][0-9']*(\\.[0-9']+)?([eE][+-]?[0-9']+)?[uUlLfF]*)\\b" },
+    { "name": "entity.name.function.cpp", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()" },
+    { "name": "entity.name.type.cpp", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+  ]
+}

@@ -87,10 +87,12 @@
     <string name="editor_save">Simpan</string>
     <string name="editor_undo">Urungkan</string>
     <string name="editor_redo">Ulangi</string>
+    <string name="editor_search">Cari &amp; ganti</string>
     <string name="editor_more">Opsi editor</string>
     <string name="editor_close_tab">Tutup %s</string>
     <string name="editor_word_wrap">Bungkus baris</string>
     <string name="editor_read_only">Hanya baca</string>
+    <string name="editor_syntax">Sorotan sintaks</string>
     <string name="editor_reset_zoom">Reset zoom (14sp)</string>
     <string name="editor_immersive">Mode imersif</string>
     <string name="editor_exit_immersive">Keluar mode imersif</string>
@@ -105,6 +107,22 @@
     <string name="editor_zoom_badge">%dsp</string>
     <string name="symbol_tab">Sisipkan tab</string>
     <string name="symbol_insert">Sisipkan %s</string>
+    <string name="editor_find_hint">Cari</string>
+    <string name="editor_replace_hint">Ganti dengan</string>
+    <string name="editor_case_sensitive">Cocokkan huruf besar/kecil</string>
+    <string name="editor_regex">Ekspresi reguler (Regex)</string>
+    <string name="editor_regex_invalid">Regex tidak valid</string>
+    <string name="editor_find_prev">Hasil sebelumnya</string>
+    <string name="editor_find_next">Hasil berikutnya</string>
+    <string name="editor_replace_toggle">Tampilkan ganti</string>
+    <string name="editor_replace_one">Ganti</string>
+    <string name="editor_replace_all">Semua</string>
+    <string name="editor_search_close">Tutup pencarian</string>
+    <string name="editor_matches_capped">%d+</string>
+    <plurals name="editor_replaced_count">
+        <item quantity="other">%d kecocokan diganti</item>
+    </plurals>
+    <string name="editor_nothing_replaced">Tidak ada kecocokan untuk diganti</string>
     <string name="editor_paged_info">Baca bertahap • Halaman %1$d / %2$d • %3$s</string>
     <string name="editor_paged_prev">Halaman sebelumnya</string>
     <string name="editor_paged_next">Halaman berikutnya</string>

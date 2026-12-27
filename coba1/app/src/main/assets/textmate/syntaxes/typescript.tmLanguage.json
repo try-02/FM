@@ -1,0 +1,46 @@
+{
+  "name": "TypeScript",
+  "scopeName": "source.ts",
+  "patterns": [
+    { "name": "comment.line.double-slash.ts", "match": "//.*$" },
+    { "name": "comment.block.ts", "begin": "/\\*", "end": "\\*/" },
+    {
+      "name": "string.template.ts",
+      "begin": "`",
+      "end": "`",
+      "patterns": [
+        { "name": "constant.character.escape.ts", "match": "\\\\." },
+        { "name": "variable.other.ts", "match": "\\$\\{[^}]+\\}" }
+      ]
+    },
+    {
+      "name": "string.quoted.double.ts",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.ts", "match": "\\\\." }
+      ]
+    },
+    {
+      "name": "string.quoted.single.ts",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        { "name": "constant.character.escape.ts", "match": "\\\\." }
+      ]
+    },
+    { "name": "meta.annotation.ts", "match": "@[A-Za-z_$][A-Za-z0-9_$.]*" },
+    {
+      "name": "keyword.control.ts",
+      "match": "\\b(import|export|from|default|if|else|switch|case|for|while|do|break|continue|return|throw|try|catch|finally|new|typeof|instanceof|keyof|in|of|as|is|satisfies|delete|void|yield|await|async)\\b"
+    },
+    {
+      "name": "storage.type.ts",
+      "match": "\\b(var|let|const|function|class|interface|type|enum|namespace|declare|module|extends|implements|readonly|abstract|override|public|private|protected|static|get|set|any|unknown|never|boolean|number|string|symbol|bigint|object)\\b"
+    },
+    { "name": "constant.language.ts", "match": "\\b(true|false|null|undefined|NaN|Infinity|this|super)\\b" },
+    { "name": "constant.numeric.ts", "match": "\\b(0[xXoObB][0-9A-Fa-f_]+|[0-9][0-9_]*(\\.[0-9_]+)?([eE][+-]?[0-9_]+)?n?)\\b" },
+    { "name": "entity.name.function.ts", "match": "\\b[a-z_$][A-Za-z0-9_$]*(?=\\s*\\()" },
+    { "name": "entity.name.type.ts", "match": "\\b[A-Z][A-Za-z0-9_$]*\\b" }
+  ]
+}

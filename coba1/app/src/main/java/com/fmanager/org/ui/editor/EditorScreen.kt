@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -35,20 +36,26 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -70,6 +77,9 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +90,8 @@ import com.fmanager.org.R
 import com.fmanager.org.data.SessionStore
 import com.fmanager.org.util.formatSize
 import kotlin.math.roundToInt
+
+private const val SEARCH_SYMBOL_KEY = "__SEARCH__"
 
 private val EDITOR_SYMBOLS = listOf(
     "⇥" to "\t",
@@ -100,6 +112,7 @@ private val EDITOR_SYMBOLS = listOf(
     ":" to ":",
     "." to ".",
     "," to ",",
+    "🔍" to SEARCH_SYMBOL_KEY,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,7 +134,10 @@ fun EditorScreen(
     BackHandler(enabled = ui.immersive) {
         vm.exitImmersive()
     }
-    BackHandler(enabled = !ui.immersive) {
+    BackHandler(enabled = !ui.immersive && ui.search.open) {
+        vm.closeSearch()
+    }
+    BackHandler(enabled = !ui.immersive && !ui.search.open) {
         controller.flush()
         onBackToBrowser()
     }
@@ -211,6 +227,19 @@ fun EditorScreen(
                                         )
                                     }
                                 }
+                                if (!activeTab.loading && activeTab.errorRes == null) {
+                                    IconButton(
+                                        onClick = {
+                                            if (!activeTab.isPagedMode) controller.flush()
+                                            vm.toggleSearch()
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = stringResource(R.string.editor_search),
+                                        )
+                                    }
+                                }
                                 Box {
                                     IconButton(onClick = { menuExpanded = true }) {
                                         Icon(
@@ -245,6 +274,23 @@ fun EditorScreen(
                                                 onClick = {
                                                     menuExpanded = false
                                                     vm.toggleReadOnlyActiveTab()
+                                                },
+                                            )
+                                        }
+                                        if (!activeTab.isPagedMode &&
+                                            !activeTab.isBinary &&
+                                            TextMateSetup.scopeForFileName(activeTab.name) != null
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.editor_syntax)) },
+                                                trailingIcon = {
+                                                    if (activeTab.syntaxHighlighting) {
+                                                        Icon(Icons.Filled.Check, contentDescription = null)
+                                                    }
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    vm.toggleSyntaxHighlightingActiveTab()
                                                 },
                                             )
                                         }
@@ -285,6 +331,47 @@ fun EditorScreen(
                             },
                         )
                     }
+                    if (ui.search.open && activeTab != null && !activeTab.loading && activeTab.errorRes == null) {
+                        SearchReplaceBar(
+                            search = ui.search,
+                            canReplace = !activeTab.isPagedMode && !activeTab.readOnly,
+                            onQueryChange = {
+                                if (!activeTab.isPagedMode) controller.flush()
+                                vm.updateSearchQuery(it)
+                            },
+                            onReplacementChange = vm::updateReplacement,
+                            onToggleCase = {
+                                if (!activeTab.isPagedMode) controller.flush()
+                                vm.toggleCaseSensitive()
+                            },
+                            onToggleRegex = {
+                                if (!activeTab.isPagedMode) controller.flush()
+                                vm.toggleRegex()
+                            },
+                            onToggleReplace = vm::toggleReplaceBar,
+                            onPrev = {
+                                if (!activeTab.isPagedMode) controller.flush()
+                                vm.findPrev()
+                            },
+                            onNext = {
+                                if (!activeTab.isPagedMode) controller.flush()
+                                vm.findNext()
+                            },
+                            onReplaceOne = {
+                                controller.flush()
+                                vm.replaceCurrentMatch { start, end, repl ->
+                                    controller.replaceRange(start, end, repl)
+                                }
+                            },
+                            onReplaceAll = {
+                                controller.flush()
+                                vm.replaceAllMatches { fullText ->
+                                    controller.replaceAllText(fullText)
+                                }
+                            },
+                            onClose = vm::closeSearch,
+                        )
+                    }
                 }
             }
         },
@@ -295,7 +382,16 @@ fun EditorScreen(
                 !activeTab.loading &&
                 activeTab.errorRes == null
             ) {
-                SymbolToolbar(onInsert = controller::insertSymbol)
+                SymbolToolbar(
+                    onInsert = { value ->
+                        if (value == SEARCH_SYMBOL_KEY) {
+                            controller.flush()
+                            vm.openSearch()
+                        } else {
+                            controller.insertSymbol(value)
+                        }
+                    },
+                )
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -319,6 +415,8 @@ fun EditorScreen(
                 )
                 activeTab.isPagedMode -> PagedTextViewer(
                     tab = activeTab,
+                    matches = if (ui.search.open) ui.search.matches else emptyList(),
+                    activeMatchIndex = ui.search.activeMatchIndex,
                     onPrevPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex - 1) },
                     onNextPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex + 1) },
                     onZoomOut = { vm.zoomPagedText(activeTab.id, -2f) },
@@ -331,12 +429,16 @@ fun EditorScreen(
                     SoraEditorView(
                         controller = controller,
                         tabId = activeTab.id,
+                        fileName = activeTab.name,
                         loadToken = loadToken,
                         text = content,
                         initialLine = activeTab.cursorLine,
                         wordWrap = activeTab.wordWrap,
                         readOnly = activeTab.readOnly,
+                        syntaxHighlighting = activeTab.syntaxHighlighting,
                         fontSizeSp = activeTab.fontSizeSp,
+                        searchJumpVersion = ui.search.jumpVersion,
+                        activeSearchMatch = if (ui.search.open) ui.search.activeMatch else null,
                         onContentMutated = { canUndo, canRedo ->
                             vm.updateDirtyAndUndoState(
                                 tabId = activeTab.id,
@@ -389,6 +491,163 @@ fun EditorScreen(
 }
 
 @Composable
+private fun SearchReplaceBar(
+    search: SearchUiState,
+    canReplace: Boolean,
+    onQueryChange: (String) -> Unit,
+    onReplacementChange: (String) -> Unit,
+    onToggleCase: () -> Unit,
+    onToggleRegex: () -> Unit,
+    onToggleReplace: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onReplaceOne: () -> Unit,
+    onReplaceAll: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = search.query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text(stringResource(R.string.editor_find_hint)) },
+                    singleLine = true,
+                    isError = search.invalidRegex,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(4.dp))
+                val countText = when {
+                    search.invalidRegex -> stringResource(R.string.editor_regex_invalid)
+                    search.query.isEmpty() -> ""
+                    search.matches.isEmpty() -> "0"
+                    search.capped -> {
+                        val maxStr = stringResource(
+                            R.string.editor_matches_capped,
+                            EditorSearchEngine.MAX_INDEXED_MATCHES,
+                        )
+                        "${search.activeMatchIndex + 1}/$maxStr"
+                    }
+                    else -> "${search.activeMatchIndex + 1}/${search.matches.size}"
+                }
+                if (countText.isNotEmpty()) {
+                    Text(
+                        text = countText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (search.invalidRegex) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onPrev,
+                    enabled = search.matches.isNotEmpty(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.editor_find_prev),
+                    )
+                }
+                IconButton(
+                    onClick = onNext,
+                    enabled = search.matches.isNotEmpty(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.editor_find_next),
+                    )
+                }
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.editor_search_close),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val caseDesc = stringResource(R.string.editor_case_sensitive)
+                FilterChip(
+                    selected = search.caseSensitive,
+                    onClick = onToggleCase,
+                    label = { Text("Aa") },
+                    modifier = Modifier.semantics { contentDescription = caseDesc },
+                )
+                val regexDesc = stringResource(R.string.editor_regex)
+                FilterChip(
+                    selected = search.useRegex,
+                    onClick = onToggleRegex,
+                    label = { Text(".*") },
+                    modifier = Modifier.semantics { contentDescription = regexDesc },
+                )
+                if (canReplace) {
+                    val replaceToggleDesc = stringResource(R.string.editor_replace_toggle)
+                    FilterChip(
+                        selected = search.showReplace,
+                        onClick = onToggleReplace,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.editor_replace_one)) },
+                        modifier = Modifier.semantics { contentDescription = replaceToggleDesc },
+                    )
+                }
+            }
+
+            if (canReplace && search.showReplace) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = search.replacement,
+                        onValueChange = onReplacementChange,
+                        placeholder = { Text(stringResource(R.string.editor_replace_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(
+                        onClick = onReplaceOne,
+                        enabled = search.matches.isNotEmpty() && !search.searching,
+                    ) {
+                        Text(stringResource(R.string.editor_replace_one))
+                    }
+                    TextButton(
+                        onClick = onReplaceAll,
+                        enabled = search.query.isNotEmpty() && !search.invalidRegex && !search.searching,
+                    ) {
+                        Text(stringResource(R.string.editor_replace_all))
+                    }
+                }
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+@Composable
 private fun EditorTabStrip(
     tabs: List<EditorTab>,
     activeIndex: Int,
@@ -438,6 +697,7 @@ private fun SymbolToolbar(onInsert: (String) -> Unit) {
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
     val tabDesc = stringResource(R.string.symbol_tab)
+    val searchDesc = stringResource(R.string.editor_search)
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -454,7 +714,11 @@ private fun SymbolToolbar(onInsert: (String) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 EDITOR_SYMBOLS.forEach { (label, value) ->
-                    val desc = if (value == "\t") tabDesc else stringResource(R.string.symbol_insert, label)
+                    val desc = when (value) {
+                        "\t" -> tabDesc
+                        SEARCH_SYMBOL_KEY -> searchDesc
+                        else -> stringResource(R.string.symbol_insert, label)
+                    }
                     TextButton(
                         onClick = { onInsert(value) },
                         modifier = Modifier
@@ -476,6 +740,8 @@ private fun SymbolToolbar(onInsert: (String) -> Unit) {
 @Composable
 private fun PagedTextViewer(
     tab: EditorTab,
+    matches: List<SearchMatch>,
+    activeMatchIndex: Int,
     onPrevPage: () -> Unit,
     onNextPage: () -> Unit,
     onZoomOut: () -> Unit,
@@ -489,6 +755,36 @@ private fun PagedTextViewer(
     val bottomInsets = WindowInsets.navigationBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+
+    val matchBg = MaterialTheme.colorScheme.secondaryContainer
+    val activeMatchBg = MaterialTheme.colorScheme.primaryContainer
+    val annotatedContent: AnnotatedString = remember(
+        tab.pagedContent,
+        matches,
+        activeMatchIndex,
+        matchBg,
+        activeMatchBg,
+    ) {
+        if (matches.isEmpty()) {
+            AnnotatedString(tab.pagedContent)
+        } else {
+            buildAnnotatedString {
+                append(tab.pagedContent)
+                val len = tab.pagedContent.length
+                matches.forEachIndexed { idx, m ->
+                    val s = m.startIndex.coerceIn(0, len)
+                    val e = m.endIndex.coerceIn(s, len)
+                    if (e > s) {
+                        addStyle(
+                            style = SpanStyle(background = if (idx == activeMatchIndex) activeMatchBg else matchBg),
+                            start = s,
+                            end = e,
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -537,7 +833,7 @@ private fun PagedTextViewer(
                 .padding(16.dp),
         ) {
             Text(
-                text = tab.pagedContent,
+                text = annotatedContent,
                 fontFamily = FontFamily.Monospace,
                 fontSize = tab.fontSizeSp.sp,
                 lineHeight = (tab.fontSizeSp * 1.4f).sp,

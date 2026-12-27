@@ -45,7 +45,10 @@ android {
             // Dipakai untuk menilai kelancaran. Build debug Compose jauh lebih lambat.
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfigs.findByName("ci")?.let { signingConfig = it }
         }
     }
@@ -87,6 +90,8 @@ dependencies {
 
     implementation(platform("io.github.rosemoe:editor-bom:0.24.7"))
     implementation("io.github.rosemoe:editor")
+    implementation("io.github.rosemoe:language-textmate")
+    implementation("io.github.rosemoe:oniguruma-native")
 
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")

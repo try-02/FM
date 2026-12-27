@@ -1,0 +1,130 @@
+{
+  "languages": [
+    {
+      "grammar": "textmate/syntaxes/kotlin.tmLanguage.json",
+      "name": "kotlin",
+      "scopeName": "source.kotlin",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/java.tmLanguage.json",
+      "name": "java",
+      "scopeName": "source.java",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/xml.tmLanguage.json",
+      "name": "xml",
+      "scopeName": "text.xml",
+      "languageConfiguration": "textmate/configs/xml.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/json.tmLanguage.json",
+      "name": "json",
+      "scopeName": "source.json",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/markdown.tmLanguage.json",
+      "name": "markdown",
+      "scopeName": "text.html.markdown",
+      "languageConfiguration": "textmate/configs/hash.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/python.tmLanguage.json",
+      "name": "python",
+      "scopeName": "source.python",
+      "languageConfiguration": "textmate/configs/hash.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/javascript.tmLanguage.json",
+      "name": "javascript",
+      "scopeName": "source.js",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/typescript.tmLanguage.json",
+      "name": "typescript",
+      "scopeName": "source.ts",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/html.tmLanguage.json",
+      "name": "html",
+      "scopeName": "text.html.basic",
+      "languageConfiguration": "textmate/configs/xml.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/css.tmLanguage.json",
+      "name": "css",
+      "scopeName": "source.css",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/shell.tmLanguage.json",
+      "name": "shell",
+      "scopeName": "source.shell",
+      "languageConfiguration": "textmate/configs/hash.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/yaml.tmLanguage.json",
+      "name": "yaml",
+      "scopeName": "source.yaml",
+      "languageConfiguration": "textmate/configs/hash.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/ini.tmLanguage.json",
+      "name": "ini",
+      "scopeName": "source.ini",
+      "languageConfiguration": "textmate/configs/hash.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/sql.tmLanguage.json",
+      "name": "sql",
+      "scopeName": "source.sql",
+      "languageConfiguration": "textmate/configs/sql.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/cpp.tmLanguage.json",
+      "name": "cpp",
+      "scopeName": "source.cpp",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/go.tmLanguage.json",
+      "name": "go",
+      "scopeName": "source.go",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/rust.tmLanguage.json",
+      "name": "rust",
+      "scopeName": "source.rust",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/dart.tmLanguage.json",
+      "name": "dart",
+      "scopeName": "source.dart",
+      "languageConfiguration": "textmate/configs/c_style.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/lua.tmLanguage.json",
+      "name": "lua",
+      "scopeName": "source.lua",
+      "languageConfiguration": "textmate/configs/lua.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/smali.tmLanguage.json",
+      "name": "smali",
+      "scopeName": "source.smali",
+      "languageConfiguration": "textmate/configs/hash.json"
+    },
+    {
+      "grammar": "textmate/syntaxes/diff.tmLanguage.json",
+      "name": "diff",
+      "scopeName": "source.diff",
+      "languageConfiguration": "textmate/configs/hash.json"
+    }
+  ]
+}

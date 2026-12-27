@@ -1,0 +1,47 @@
+{
+  "name": "Dart",
+  "scopeName": "source.dart",
+  "patterns": [
+    { "name": "comment.line.double-slash.dart", "match": "//.*$" },
+    { "name": "comment.block.dart", "begin": "/\\*", "end": "\\*/" },
+    {
+      "name": "string.quoted.triple.dart",
+      "begin": "\"\"\"|'''",
+      "end": "\"\"\"|'''",
+      "patterns": [
+        { "name": "variable.other.dart", "match": "\\$(\\{[^}]+\\}|[A-Za-z_][A-Za-z0-9_]*)" }
+      ]
+    },
+    {
+      "name": "string.quoted.double.dart",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.dart", "match": "\\\\." },
+        { "name": "variable.other.dart", "match": "\\$(\\{[^}]+\\}|[A-Za-z_][A-Za-z0-9_]*)" }
+      ]
+    },
+    {
+      "name": "string.quoted.single.dart",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        { "name": "constant.character.escape.dart", "match": "\\\\." },
+        { "name": "variable.other.dart", "match": "\\$(\\{[^}]+\\}|[A-Za-z_][A-Za-z0-9_]*)" }
+      ]
+    },
+    { "name": "meta.annotation.dart", "match": "@[A-Za-z_][A-Za-z0-9_.]*" },
+    {
+      "name": "keyword.control.dart",
+      "match": "\\b(import|export|library|part|of|show|hide|if|else|switch|case|default|for|while|do|break|continue|return|throw|rethrow|try|on|catch|finally|new|is|as|in|await|async|yield|assert)\\b"
+    },
+    {
+      "name": "storage.type.dart",
+      "match": "\\b(var|final|const|late|static|abstract|sealed|base|interface|mixin|class|enum|extension|typedef|extends|implements|with|void|dynamic|bool|int|double|num|String|List|Map|Set|Future|Stream)\\b"
+    },
+    { "name": "constant.language.dart", "match": "\\b(true|false|null|this|super)\\b" },
+    { "name": "constant.numeric.dart", "match": "\\b(0[xX][0-9A-Fa-f]+|[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?)\\b" },
+    { "name": "entity.name.function.dart", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()" },
+    { "name": "entity.name.type.dart", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+  ]
+}

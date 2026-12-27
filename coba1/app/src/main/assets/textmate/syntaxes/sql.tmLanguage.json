@@ -1,0 +1,28 @@
+{
+  "name": "SQL",
+  "scopeName": "source.sql",
+  "patterns": [
+    { "name": "comment.line.double-dash.sql", "match": "--.*$" },
+    { "name": "comment.block.sql", "begin": "/\\*", "end": "\\*/" },
+    {
+      "name": "string.quoted.single.sql",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        { "name": "constant.character.escape.sql", "match": "''" }
+      ]
+    },
+    { "name": "string.quoted.double.sql", "begin": "\"", "end": "\"|$" },
+    {
+      "name": "keyword.control.sql",
+      "match": "(?i)\\b(SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|ALTER|DROP|TABLE|INDEX|VIEW|TRIGGER|JOIN|INNER|LEFT|RIGHT|OUTER|FULL|CROSS|ON|USING|GROUP|BY|HAVING|ORDER|ASC|DESC|LIMIT|OFFSET|UNION|ALL|DISTINCT|AS|AND|OR|NOT|IN|IS|LIKE|GLOB|BETWEEN|CASE|WHEN|THEN|ELSE|END|EXISTS|PRIMARY|KEY|FOREIGN|REFERENCES|UNIQUE|DEFAULT|CHECK|CONSTRAINT|BEGIN|COMMIT|ROLLBACK|PRAGMA|VACUUM|EXPLAIN)\\b"
+    },
+    {
+      "name": "storage.type.sql",
+      "match": "(?i)\\b(INTEGER|INT|BIGINT|SMALLINT|REAL|FLOAT|DOUBLE|NUMERIC|DECIMAL|TEXT|VARCHAR|CHAR|BLOB|BOOLEAN|DATE|TIME|TIMESTAMP)\\b"
+    },
+    { "name": "constant.language.sql", "match": "(?i)\\b(NULL|TRUE|FALSE|CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)\\b" },
+    { "name": "constant.numeric.sql", "match": "\\b-?[0-9]+(\\.[0-9]+)?\\b" },
+    { "name": "support.function.sql", "match": "(?i)\\b(COUNT|SUM|AVG|MIN|MAX|COALESCE|IFNULL|NULLIF|LENGTH|SUBSTR|TRIM|LOWER|UPPER|REPLACE|CAST|ROUND)\\b" }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Shell Script",
+  "scopeName": "source.shell",
+  "patterns": [
+    { "name": "comment.line.number-sign.shell", "match": "#.*$" },
+    {
+      "name": "string.quoted.double.shell",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.shell", "match": "\\\\." },
+        { "name": "variable.other.shell", "match": "\\$(\\{[^}]+\\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@#?*!$])" }
+      ]
+    },
+    { "name": "string.quoted.single.shell", "begin": "'", "end": "'" },
+    { "name": "variable.other.shell", "match": "\\$(\\{[^}]+\\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@#?*!$])" },
+    {
+      "name": "keyword.control.shell",
+      "match": "\\b(if|then|elif|else|fi|for|while|until|do|done|case|esac|in|function|select|return|exit|break|continue|export|local|readonly|declare|unset|shift|source)\\b"
+    },
+    {
+      "name": "support.function.builtin.shell",
+      "match": "\\b(echo|printf|cd|pwd|ls|cp|mv|rm|mkdir|chmod|chown|grep|sed|awk|find|xargs|cat|head|tail|sort|uniq|test|true|false)\\b"
+    },
+    { "name": "constant.numeric.shell", "match": "\\b[0-9]+\\b" }
+  ]
+}

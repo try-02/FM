@@ -1,0 +1,11 @@
+{
+  "name": "Diff",
+  "scopeName": "source.diff",
+  "patterns": [
+    { "name": "meta.diff.header", "match": "^(diff\\s+.*|index\\s+.*|===.*|\\*\\*\\*\\s+.*)$" },
+    { "name": "meta.diff.range", "match": "^(@@.*@@|\\+\\+\\+\\s+.*|---\\s+.*)$" },
+    { "name": "markup.inserted.diff", "match": "^\\+.*$" },
+    { "name": "markup.deleted.diff", "match": "^-.*$" },
+    { "name": "markup.changed.diff", "match": "^!.*$" }
+  ]
+}

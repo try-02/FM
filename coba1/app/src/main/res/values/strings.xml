@@ -93,10 +93,12 @@
     <string name="editor_save">Save</string>
     <string name="editor_undo">Undo</string>
     <string name="editor_redo">Redo</string>
+    <string name="editor_search">Find &amp; replace</string>
     <string name="editor_more">Editor options</string>
     <string name="editor_close_tab">Close %s</string>
     <string name="editor_word_wrap">Word wrap</string>
     <string name="editor_read_only">Read-only</string>
+    <string name="editor_syntax">Syntax highlighting</string>
     <string name="editor_reset_zoom">Reset zoom (14sp)</string>
     <string name="editor_immersive">Immersive mode</string>
     <string name="editor_exit_immersive">Exit immersive mode</string>
@@ -111,6 +113,23 @@
     <string name="editor_zoom_badge">%dsp</string>
     <string name="symbol_tab">Insert tab</string>
     <string name="symbol_insert">Insert %s</string>
+    <string name="editor_find_hint">Find</string>
+    <string name="editor_replace_hint">Replace with</string>
+    <string name="editor_case_sensitive">Match case</string>
+    <string name="editor_regex">Regular expression</string>
+    <string name="editor_regex_invalid">Invalid regex</string>
+    <string name="editor_find_prev">Previous match</string>
+    <string name="editor_find_next">Next match</string>
+    <string name="editor_replace_toggle">Show replace</string>
+    <string name="editor_replace_one">Replace</string>
+    <string name="editor_replace_all">All</string>
+    <string name="editor_search_close">Close find</string>
+    <string name="editor_matches_capped">%d+</string>
+    <plurals name="editor_replaced_count">
+        <item quantity="one">%d match replaced</item>
+        <item quantity="other">%d matches replaced</item>
+    </plurals>
+    <string name="editor_nothing_replaced">No matches to replace</string>
     <string name="editor_paged_info">Paged read-only • Page %1$d / %2$d • %3$s</string>
     <string name="editor_paged_prev">Previous page</string>
     <string name="editor_paged_next">Next page</string>

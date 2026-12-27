@@ -1,0 +1,49 @@
+{
+  "name": "Java",
+  "scopeName": "source.java",
+  "patterns": [
+    { "name": "comment.line.double-slash.java", "match": "//.*$" },
+    { "name": "comment.block.java", "begin": "/\\*", "end": "\\*/" },
+    {
+      "name": "string.quoted.triple.java",
+      "begin": "\"\"\"",
+      "end": "\"\"\"",
+      "patterns": [
+        { "name": "constant.character.escape.java", "match": "\\\\." }
+      ]
+    },
+    {
+      "name": "string.quoted.double.java",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.java", "match": "\\\\." }
+      ]
+    },
+    {
+      "name": "string.quoted.single.java",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        { "name": "constant.character.escape.java", "match": "\\\\." }
+      ]
+    },
+    { "name": "meta.annotation.java", "match": "@[A-Za-z_][A-Za-z0-9_.]*" },
+    {
+      "name": "keyword.control.java",
+      "match": "\\b(package|import|if|else|switch|case|default|for|while|do|return|break|continue|throw|throws|try|catch|finally|new|instanceof|assert|yield)\\b"
+    },
+    {
+      "name": "storage.type.java",
+      "match": "\\b(class|interface|enum|record|extends|implements|permits|void|boolean|byte|short|int|long|float|double|char|var)\\b"
+    },
+    {
+      "name": "storage.modifier.java",
+      "match": "\\b(public|private|protected|static|final|abstract|synchronized|volatile|transient|native|strictfp|sealed|non-sealed|default)\\b"
+    },
+    { "name": "constant.language.java", "match": "\\b(true|false|null|this|super)\\b" },
+    { "name": "constant.numeric.java", "match": "\\b(0[xXbB][0-9A-Fa-f_]+|[0-9][0-9_]*(\\.[0-9_]+)?([eE][+-]?[0-9_]+)?[fFdDlL]?)\\b" },
+    { "name": "entity.name.function.java", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()" },
+    { "name": "entity.name.type.java", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+  ]
+}
