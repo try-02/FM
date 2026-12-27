@@ -56,6 +56,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true // AGP 9 tidak lagi mengaktifkan BuildConfig secara default.
     }
 
     lint {
@@ -78,6 +79,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended") // versi 1.7.8 dikelola BOM
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
 
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")

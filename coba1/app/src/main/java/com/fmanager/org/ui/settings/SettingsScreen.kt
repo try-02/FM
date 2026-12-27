@@ -1,6 +1,8 @@
 package com.fmanager.org.ui.settings
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -23,17 +25,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fmanager.org.BuildConfig
 import com.fmanager.org.R
 import com.fmanager.org.data.Prefs
 import com.fmanager.org.data.ThemeMode
+import com.fmanager.org.diag.Diagnostics
+import com.fmanager.org.ui.diag.LogViewerDialog
+import kotlinx.coroutines.launch
+
+private enum class DiagLogKind { CRASH, STRICT_MODE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,6 +55,10 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
     val dynamic by prefs.dynamicColor.collectAsStateWithLifecycle()
     val amoled by prefs.amoled.collectAsStateWithLifecycle()
     val hidden by prefs.showHidden.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var activeLog by remember { mutableStateOf<Pair<DiagLogKind, String>?>(null) }
 
     BackHandler(onBack = onBack)
 
@@ -106,7 +123,63 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 supportingContent = { Text(stringResource(R.string.settings_language_desc)) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             ) { Text(stringResource(R.string.settings_language)) }
+
+            SectionTitle(stringResource(R.string.settings_section_diagnostics))
+            ListItem(
+                supportingContent = { Text(BuildConfig.VERSION_NAME) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            ) { Text(stringResource(R.string.settings_build_version)) }
+            ListItem(
+                modifier = Modifier.clickable {
+                    scope.launch {
+                        val log = Diagnostics.readCrashLog(context)
+                        if (log != null) {
+                            activeLog = DiagLogKind.CRASH to log
+                        } else {
+                            Toast.makeText(context, R.string.diag_crash_empty, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                supportingContent = { Text(stringResource(R.string.diag_crash_desc)) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            ) { Text(stringResource(R.string.diag_crash_title)) }
+            if (BuildConfig.DEBUG) {
+                ListItem(
+                    modifier = Modifier.clickable {
+                        scope.launch {
+                            val log = Diagnostics.readStrictModeLog(context)
+                            if (log != null) {
+                                activeLog = DiagLogKind.STRICT_MODE to log
+                            } else {
+                                Toast.makeText(context, R.string.diag_strict_empty, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    supportingContent = { Text(stringResource(R.string.diag_strict_desc)) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                ) { Text(stringResource(R.string.diag_strict_title)) }
+            }
         }
+    }
+
+    activeLog?.let { (kind, content) ->
+        LogViewerDialog(
+            title = stringResource(
+                if (kind == DiagLogKind.CRASH) R.string.diag_crash_title else R.string.diag_strict_title,
+            ),
+            content = content,
+            onDismiss = { activeLog = null },
+            onClear = {
+                activeLog = null
+                scope.launch {
+                    if (kind == DiagLogKind.CRASH) {
+                        Diagnostics.clearCrashLog(context)
+                    } else {
+                        Diagnostics.clearStrictModeLog(context)
+                    }
+                }
+            },
+        )
     }
 }
 

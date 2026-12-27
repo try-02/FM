@@ -24,6 +24,7 @@
     <string name="action_delete">Delete</string>
     <string name="action_paste">Paste</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
     <string name="action_new_folder">New folder</string>
     <plurals name="clip_copy">
         <item quantity="one">%d item ready to copy</item>
@@ -97,5 +98,16 @@
     <string name="settings_language_desc">Follows the device language (Indonesian or English)</string>
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_section_files">Files</string>
+    <string name="settings_section_diagnostics">Diagnostics</string>
+    <string name="settings_build_version">Build version</string>
+    <string name="diag_crash_title">Last crash log</string>
+    <string name="diag_crash_desc">View or copy the saved stack trace</string>
+    <string name="diag_crash_empty">No crash log saved</string>
+    <string name="diag_strict_title">StrictMode log (debug)</string>
+    <string name="diag_strict_desc">Main-thread I/O and resource leak checks</string>
+    <string name="diag_strict_empty">No StrictMode violations recorded</string>
+    <string name="diag_copy">Copy log</string>
+    <string name="diag_copied">Log copied</string>
+    <string name="diag_clear">Clear log</string>
     <string name="back">Back</string>
 </resources>

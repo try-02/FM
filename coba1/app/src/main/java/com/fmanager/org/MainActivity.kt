@@ -9,10 +9,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -20,11 +25,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fmanager.org.data.Prefs
 import com.fmanager.org.data.ThemeMode
+import com.fmanager.org.diag.Diagnostics
 import com.fmanager.org.ui.browser.BrowserScreen
 import com.fmanager.org.ui.browser.BrowserViewModel
+import com.fmanager.org.ui.diag.LogViewerDialog
 import com.fmanager.org.ui.permission.PermissionGate
 import com.fmanager.org.ui.settings.SettingsScreen
 import com.fmanager.org.ui.theme.FileManagerTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -67,6 +75,16 @@ private enum class Screen { BROWSER, SETTINGS }
 @Composable
 private fun AppRoot(prefs: Prefs) {
     var screen by rememberSaveable { mutableStateOf(Screen.BROWSER) }
+    val appContext = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var crashDismissed by rememberSaveable { mutableStateOf(false) }
+    var pendingCrash by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(crashDismissed) {
+        if (!crashDismissed) {
+            pendingCrash = Diagnostics.readCrashLog(appContext)
+        }
+    }
 
     // ViewModel dibuat setelah izin tersedia, agar pemuatan folder tidak gagal lebih dulu.
     PermissionGate {
@@ -81,5 +99,21 @@ private fun AppRoot(prefs: Prefs) {
             }
             Screen.SETTINGS -> SettingsScreen(prefs = prefs, onBack = { screen = Screen.BROWSER })
         }
+    }
+
+    pendingCrash?.let { trace ->
+        LogViewerDialog(
+            title = stringResource(R.string.diag_crash_title),
+            content = trace,
+            onDismiss = {
+                crashDismissed = true
+                pendingCrash = null
+            },
+            onClear = {
+                crashDismissed = true
+                pendingCrash = null
+                scope.launch { Diagnostics.clearCrashLog(appContext) }
+            },
+        )
     }
 }

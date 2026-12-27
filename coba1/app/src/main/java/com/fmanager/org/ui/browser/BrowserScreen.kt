@@ -68,6 +68,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -161,7 +162,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         vm.refreshIfLocaleChanged(locale)
     }
 
-    // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan.
+    // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan (otomatis hilang setelah 10 detik).
     LaunchedEffect(Unit) {
         vm.snack.collect { s ->
             val text = if (s.msg.isPlural) {
@@ -173,7 +174,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             val result = snackbar.showSnackbar(
                 message = text,
                 actionLabel = action,
-                withDismissAction = action == null,
+                withDismissAction = action != null,
+                duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
             )
             if (result == SnackbarResult.ActionPerformed) s.undo?.invoke()
         }

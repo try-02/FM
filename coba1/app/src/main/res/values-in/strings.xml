@@ -23,6 +23,7 @@
     <string name="action_delete">Hapus</string>
     <string name="action_paste">Tempel</string>
     <string name="action_cancel">Batal</string>
+    <string name="action_close">Tutup</string>
     <string name="action_new_folder">Folder baru</string>
     <plurals name="clip_copy">
         <item quantity="other">%d item siap disalin</item>
@@ -91,5 +92,16 @@
     <string name="settings_language_desc">Mengikuti bahasa perangkat (Indonesia atau Inggris)</string>
     <string name="settings_section_appearance">Tampilan</string>
     <string name="settings_section_files">File</string>
+    <string name="settings_section_diagnostics">Diagnostik</string>
+    <string name="settings_build_version">Versi build</string>
+    <string name="diag_crash_title">Log crash terakhir</string>
+    <string name="diag_crash_desc">Lihat atau salin stack trace tersimpan</string>
+    <string name="diag_crash_empty">Belum ada log crash</string>
+    <string name="diag_strict_title">Log StrictMode (debug)</string>
+    <string name="diag_strict_desc">Deteksi I/O di main thread dan kebocoran resource</string>
+    <string name="diag_strict_empty">Belum ada pelanggaran StrictMode</string>
+    <string name="diag_copy">Salin log</string>
+    <string name="diag_copied">Log disalin</string>
+    <string name="diag_clear">Hapus log</string>
     <string name="back">Kembali</string>
 </resources>
