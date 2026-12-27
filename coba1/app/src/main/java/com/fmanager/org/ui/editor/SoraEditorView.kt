@@ -41,7 +41,7 @@ class SoraEditorController {
     }
 }
 
-private data class EditorPalette(
+internal data class EditorPalette(
     val isDark: Boolean,
     val background: Int,
     val gutterBackground: Int,
@@ -67,10 +67,10 @@ internal class SoraEditorHolder(
     var appliedFontSp: Float = Float.NaN
     var appliedPalette: EditorPalette? = null
 
-    var onContentMutated: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
-    var onUndoRedoChanged: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
-    var onFontSizeChanged: ((Float) -> Unit)? = null
-    var onFlushBuffer: ((tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+    private var onContentMutated: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+    private var onUndoRedoChanged: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+    private var onFontSizeChanged: ((Float) -> Unit)? = null
+    private var onFlushBuffer: ((tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
 
     init {
         editor.layoutParams = ViewGroup.LayoutParams(
@@ -111,6 +111,18 @@ internal class SoraEditorHolder(
             appliedFontSp = clamped
             onFontSizeChanged?.invoke(clamped)
         }
+    }
+
+    fun bindCallbacks(
+        onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
+        onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
+        onFontSizeChanged: (Float) -> Unit,
+        onFlushBuffer: (tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
+    ) {
+        this.onContentMutated = onContentMutated
+        this.onUndoRedoChanged = onUndoRedoChanged
+        this.onFontSizeChanged = onFontSizeChanged
+        this.onFlushBuffer = onFlushBuffer
     }
 
     fun applyPalette(palette: EditorPalette) {
@@ -294,26 +306,29 @@ fun SoraEditorView(
         modifier = modifier,
         factory = { ctx ->
             val editor = CodeEditor(ctx)
-            val holder = SoraEditorHolder(editor).apply {
-                onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) }
-                onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) }
-                onFontSizeChanged = { sp -> latestOnFontSize.value(sp) }
+            val holder = SoraEditorHolder(editor)
+            holder.bindCallbacks(
+                onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) },
+                onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) },
+                onFontSizeChanged = { sp -> latestOnFontSize.value(sp) },
                 onFlushBuffer = { id, content, line, canUndo, canRedo ->
                     latestOnFlush.value(id, content, line, canUndo, canRedo)
-                }
-            }
+                },
+            )
             editor.tag = holder
             controller.holder = holder
             editor
         },
         update = { editor ->
             val holder = editor.tag as? SoraEditorHolder ?: return@AndroidView
-            holder.onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) }
-            holder.onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) }
-            holder.onFontSizeChanged = { sp -> latestOnFontSize.value(sp) }
-            holder.onFlushBuffer = { id, content, line, canUndo, canRedo ->
-                latestOnFlush.value(id, content, line, canUndo, canRedo)
-            }
+            holder.bindCallbacks(
+                onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) },
+                onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) },
+                onFontSizeChanged = { sp -> latestOnFontSize.value(sp) },
+                onFlushBuffer = { id, content, line, canUndo, canRedo ->
+                    latestOnFlush.value(id, content, line, canUndo, canRedo)
+                },
+            )
             controller.holder = holder
             holder.applyPalette(palette)
             holder.applyContentIfNeeded(
