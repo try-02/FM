@@ -147,6 +147,47 @@ internal class SoraEditorHolder(
         this.onFlushBuffer = onFlushBuffer
     }
 
+    fun applyContentIfNeeded(
+        tabId: String,
+        loadToken: String,
+        text: String,
+        initialLine: Int,
+    ) {
+        if (released) return
+        if (lastLoadToken == loadToken && currentTabId == tabId) return
+
+        // Hentikan analyzer tab sebelumnya lebih dulu sebelum isi buffer diganti.
+        if (appliedSyntaxEnabled || appliedScope != null) {
+            editor.setEditorLanguage(EmptyLanguage())
+            appliedSyntaxEnabled = false
+            appliedScope = null
+        }
+
+        currentTabId = tabId
+        lastLoadToken = loadToken
+        isSettingProgrammatically = true
+        try {
+            editor.setText(text)
+        } finally {
+            isSettingProgrammatically = false
+        }
+        // Reset cache opsi agar dipastikan terpasang ulang pada Content yang baru.
+        appliedWordWrap = null
+        appliedReadOnly = null
+
+        if (initialLine > 0) {
+            editor.post {
+                if (released || currentTabId != tabId) return@post
+                val count = editor.lineCount
+                if (count > 0) {
+                    val safeLine = initialLine.coerceIn(0, count - 1)
+                    editor.setSelection(safeLine, 0)
+                    editor.ensureSelectionVisible()
+                }
+            }
+        }
+    }
+
     fun applyAppearanceAndLanguage(
         palette: EditorPalette,
         scopeName: String?,
@@ -195,40 +236,6 @@ internal class SoraEditorHolder(
                 editor.colorScheme = scheme
                 appliedPalette = palette
                 appliedTextMateScheme = false
-            }
-        }
-    }
-
-    fun applyContentIfNeeded(
-        tabId: String,
-        loadToken: String,
-        text: String,
-        initialLine: Int,
-    ) {
-        if (released) return
-        if (lastLoadToken == loadToken && currentTabId == tabId) return
-
-        currentTabId = tabId
-        lastLoadToken = loadToken
-        isSettingProgrammatically = true
-        try {
-            editor.setText(text)
-        } finally {
-            isSettingProgrammatically = false
-        }
-        // Reset cache opsi agar dipastikan terpasang ulang pada Content yang baru.
-        appliedWordWrap = null
-        appliedReadOnly = null
-
-        if (initialLine > 0) {
-            editor.post {
-                if (released || currentTabId != tabId) return@post
-                val count = editor.lineCount
-                if (count > 0) {
-                    val safeLine = initialLine.coerceIn(0, count - 1)
-                    editor.setSelection(safeLine, 0)
-                    editor.ensureSelectionVisible()
-                }
             }
         }
     }
@@ -460,17 +467,17 @@ fun SoraEditorView(
                 },
             )
             controller.holder = holder
-            holder.applyAppearanceAndLanguage(
-                palette = palette,
-                scopeName = scopeName,
-                syntaxEnabled = syntaxHighlighting,
-                textMateReady = textMateReady,
-            )
             holder.applyContentIfNeeded(
                 tabId = tabId,
                 loadToken = loadToken,
                 text = text,
                 initialLine = initialLine,
+            )
+            holder.applyAppearanceAndLanguage(
+                palette = palette,
+                scopeName = scopeName,
+                syntaxEnabled = syntaxHighlighting,
+                textMateReady = textMateReady,
             )
             holder.applyOptions(
                 wordWrap = wordWrap,
