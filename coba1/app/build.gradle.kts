@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 // Nomor run GitHub Actions dipakai sebagai nomor build. Di luar CI bernilai 1.
@@ -65,9 +66,12 @@ android {
 }
 
 composeCompiler {
-    // Laporan stabilitas dan rekomposisi.
-    reportsDestination = layout.buildDirectory.dir("compose_compiler")
-    metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    // Aktifkan laporan stabilitas dan rekomposisi hanya saat -PcomposeReports=true (build release di CI),
+    // agar app-classes.txt dan app-composables.txt tidak tertimpa oleh debug atau debugUnitTest.
+    if (providers.gradleProperty("composeReports").orNull.equals("true", ignoreCase = true)) {
+        reportsDestination = layout.buildDirectory.dir("compose_compiler")
+        metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    }
 }
 
 dependencies {
@@ -87,6 +91,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     testImplementation("junit:junit:4.13.2")
 }

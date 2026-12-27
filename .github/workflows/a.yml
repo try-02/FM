@@ -49,8 +49,12 @@ jobs:
           NO_COLOR: "1"
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease \
-            --continue --no-daemon --stacktrace --console=plain
+          status=0
+          ./gradlew testDebugUnitTest lintDebug assembleDebug \
+            --continue --no-daemon --stacktrace --console=plain || status=$?
+          ./gradlew assembleRelease -PcomposeReports=true \
+            --continue --no-daemon --stacktrace --console=plain || status=$?
+          exit "$status"
 
       - name: Beri nama APK
         if: ${{ !cancelled() }}
@@ -100,3 +104,7 @@ jobs:
             coba1/app/build/compose_compiler/
           retention-days: 7
           if-no-files-found: warn
+
+      - name: Bersihkan keystore sementara
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"

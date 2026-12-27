@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.FileManager" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <!-- Tema window/splash mengikuti siang/malam sistem; warna UI dikelola oleh Compose (ui/theme). -->
+    <style name="Theme.FileManager" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
 </resources>

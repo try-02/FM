@@ -23,7 +23,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.fmanager.org.data.Prefs
+import com.fmanager.org.data.AppContainer
 import com.fmanager.org.data.ThemeMode
 import com.fmanager.org.diag.Diagnostics
 import com.fmanager.org.ui.browser.BrowserScreen
@@ -36,12 +36,13 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    private val prefs by lazy { Prefs(applicationContext) }
+    private val container by lazy { (application as FileManagerApp).container }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
+            val prefs = container.prefs
             val theme by prefs.theme.collectAsStateWithLifecycle()
             val dynamic by prefs.dynamicColor.collectAsStateWithLifecycle()
             val amoled by prefs.amoled.collectAsStateWithLifecycle()
@@ -64,7 +65,7 @@ class MainActivity : ComponentActivity() {
             }
 
             FileManagerTheme(themeMode = theme, dynamicColor = dynamic, amoled = amoled) {
-                AppRoot(prefs)
+                AppRoot(container)
             }
         }
     }
@@ -73,7 +74,8 @@ class MainActivity : ComponentActivity() {
 private enum class Screen { BROWSER, SETTINGS }
 
 @Composable
-private fun AppRoot(prefs: Prefs) {
+private fun AppRoot(container: AppContainer) {
+    val prefs = container.prefs
     var screen by rememberSaveable { mutableStateOf(Screen.BROWSER) }
     val appContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
