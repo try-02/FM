@@ -6,6 +6,7 @@
     <string name="drawer_storage">PENYIMPANAN</string>
     <string name="drawer_tools">ALAT</string>
     <string name="storage_internal">Penyimpanan internal</string>
+    <string name="editor_title">Editor</string>
     <string name="trash_title">Sampah</string>
     <string name="settings_title">Pengaturan</string>
 
@@ -25,6 +26,9 @@
     <string name="action_cancel">Batal</string>
     <string name="action_close">Tutup</string>
     <string name="action_new_folder">Folder baru</string>
+    <string name="action_more">Lainnya</string>
+    <string name="action_edit_as_text">Edit sebagai teks</string>
+    <string name="action_open_with">Buka dengan app lain</string>
     <plurals name="clip_copy">
         <item quantity="other">%d item siap disalin</item>
     </plurals>
@@ -75,6 +79,54 @@
     <string name="snack_invalid_name">Nama tidak valid</string>
     <string name="snack_busy">Operasi lain sedang berjalan</string>
     <string name="undo">Urungkan</string>
+
+    <!-- Editor -->
+    <string name="editor_empty">Belum ada file dibuka</string>
+    <string name="editor_empty_desc">Ketuk file teks di Browser untuk mulai mengedit</string>
+    <string name="editor_back_to_browser">Kembali ke Browser</string>
+    <string name="editor_save">Simpan</string>
+    <string name="editor_undo">Urungkan</string>
+    <string name="editor_redo">Ulangi</string>
+    <string name="editor_more">Opsi editor</string>
+    <string name="editor_close_tab">Tutup %s</string>
+    <string name="editor_word_wrap">Bungkus baris</string>
+    <string name="editor_read_only">Hanya baca</string>
+    <string name="editor_reset_zoom">Reset zoom (14sp)</string>
+    <string name="editor_immersive">Mode imersif</string>
+    <string name="editor_exit_immersive">Keluar mode imersif</string>
+    <string name="editor_zoom_in">Perbesar teks</string>
+    <string name="editor_zoom_out">Perkecil teks</string>
+    <string name="editor_saved">File disimpan</string>
+    <string name="editor_save_failed">Gagal menyimpan file</string>
+    <string name="editor_load_failed">Gagal membuka file</string>
+    <string name="editor_too_large">Ukuran file melebihi batas memori editor penuh</string>
+    <string name="editor_read_only_badge">Hanya baca</string>
+    <string name="editor_binary_badge">Biner</string>
+    <string name="editor_zoom_badge">%dsp</string>
+    <string name="symbol_tab">Sisipkan tab</string>
+    <string name="symbol_insert">Sisipkan %s</string>
+    <string name="editor_paged_info">Baca bertahap • Halaman %1$d / %2$d • %3$s</string>
+    <string name="editor_paged_prev">Halaman sebelumnya</string>
+    <string name="editor_paged_next">Halaman berikutnya</string>
+    <string name="editor_load_full">Muat penuh di editor</string>
+    <string name="editor_too_large_note">File besar dibuka bertahap per halaman agar memori tetap aman.</string>
+    <string name="editor_binary_title">File biner terdeteksi</string>
+    <string name="editor_binary_text">\"%1$s\" (%2$s) berisi data biner. Membukanya sebagai teks dapat menampilkan karakter acak, dan menyimpan perubahan berisiko merusak file.</string>
+    <string name="editor_open_readonly">Buka hanya baca</string>
+    <string name="editor_open_paged">Buka bertahap (hanya baca)</string>
+    <string name="editor_unsaved_title">Perubahan belum disimpan</string>
+    <string name="editor_unsaved_tab_text">Simpan perubahan pada \"%s\" sebelum menutup tab ini?</string>
+    <string name="editor_save_and_close">Simpan &amp; tutup</string>
+    <string name="editor_discard_and_close">Tutup tanpa simpan</string>
+    <string name="exit_unsaved_title">Perubahan belum disimpan</string>
+    <string name="exit_unsaved_text">Simpan perubahan file dan sesi tab sebelum keluar?\nBelum disimpan: %s</string>
+    <string name="exit_save_all_and_exit">Simpan &amp; tutup</string>
+    <string name="exit_session_title">Tutup aplikasi?</string>
+    <plurals name="exit_session_text">
+        <item quantity="other">Masih ada %d tab editor terbuka. Simpan sesi untuk dibuka lagi nanti?</item>
+    </plurals>
+    <string name="exit_save_session">Simpan sesi lalu tutup</string>
+    <string name="exit_without_saving">Tutup tanpa menyimpan</string>
 
     <!-- Settings -->
     <string name="settings_theme">Tema</string>

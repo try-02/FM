@@ -85,6 +85,9 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
 
+    implementation(platform("io.github.rosemoe:editor-bom:0.24.7"))
+    implementation("io.github.rosemoe:editor")
+
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")

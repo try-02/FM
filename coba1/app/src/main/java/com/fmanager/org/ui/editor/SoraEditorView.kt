@@ -1,0 +1,339 @@
+package com.fmanager.org.ui.editor
+
+import android.graphics.Typeface
+import android.view.ViewGroup
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.ColorUtils
+import com.fmanager.org.data.SessionStore
+import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.event.TextSizeChangeEvent
+import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
+import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
+import kotlin.math.abs
+
+@Stable
+class SoraEditorController {
+    internal var holder: SoraEditorHolder? = null
+
+    fun undo() {
+        holder?.undo()
+    }
+
+    fun redo() {
+        holder?.redo()
+    }
+
+    fun insertSymbol(symbol: String) {
+        holder?.insertSymbol(symbol)
+    }
+
+    fun flush() {
+        holder?.flushToCallback()
+    }
+}
+
+private data class EditorPalette(
+    val isDark: Boolean,
+    val background: Int,
+    val gutterBackground: Int,
+    val currentLine: Int,
+    val text: Int,
+    val muted: Int,
+    val primary: Int,
+    val selection: Int,
+    val divider: Int,
+    val panel: Int,
+)
+
+internal class SoraEditorHolder(
+    val editor: CodeEditor,
+) {
+    @Volatile
+    var released: Boolean = false
+    var currentTabId: String? = null
+    var lastLoadToken: String? = null
+    var isSettingProgrammatically: Boolean = false
+    var appliedWordWrap: Boolean? = null
+    var appliedReadOnly: Boolean? = null
+    var appliedFontSp: Float = Float.NaN
+    var appliedPalette: EditorPalette? = null
+
+    var onContentMutated: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+    var onUndoRedoChanged: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+    var onFontSizeChanged: ((Float) -> Unit)? = null
+    var onFlushBuffer: ((tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+
+    init {
+        editor.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        editor.typefaceText = Typeface.MONOSPACE
+        editor.typefaceLineNumber = Typeface.MONOSPACE
+        editor.isLineNumberEnabled = true
+        editor.setPinLineNumber(true)
+        editor.getComponent(EditorAutoCompletion::class.java).isEnabled = false
+        // Pastikan Content tidak pernah null sebelum opsi layout seperti wordwrap diterapkan.
+        isSettingProgrammatically = true
+        try {
+            editor.setText("")
+        } finally {
+            isSettingProgrammatically = false
+        }
+
+        editor.subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
+            if (released || isSettingProgrammatically) return@subscribeEvent
+            onContentMutated?.invoke(editor.canUndo(), editor.canRedo())
+        }
+
+        editor.subscribeEvent(TextSizeChangeEvent::class.java) { event, _ ->
+            if (released) return@subscribeEvent
+            val scaledDensity = editor.resources.displayMetrics.scaledDensity.coerceAtLeast(1f)
+            val rawSp = event.newTextSize / scaledDensity
+            val clamped = rawSp.coerceIn(SessionStore.MIN_FONT_SP, SessionStore.MAX_FONT_SP)
+            if (rawSp < SessionStore.MIN_FONT_SP - 0.1f || rawSp > SessionStore.MAX_FONT_SP + 0.1f) {
+                editor.post {
+                    if (!released) {
+                        appliedFontSp = clamped
+                        editor.setTextSize(clamped)
+                    }
+                }
+            }
+            appliedFontSp = clamped
+            onFontSizeChanged?.invoke(clamped)
+        }
+    }
+
+    fun applyPalette(palette: EditorPalette) {
+        if (released || appliedPalette == palette) return
+        appliedPalette = palette
+        editor.colorScheme = buildColorScheme(palette)
+    }
+
+    fun applyContentIfNeeded(
+        tabId: String,
+        loadToken: String,
+        text: String,
+        initialLine: Int,
+    ) {
+        if (released) return
+        if (lastLoadToken == loadToken && currentTabId == tabId) return
+
+        currentTabId = tabId
+        lastLoadToken = loadToken
+        isSettingProgrammatically = true
+        try {
+            editor.setText(text)
+        } finally {
+            isSettingProgrammatically = false
+        }
+        // Reset cache opsi agar dipastikan terpasang ulang pada Content yang baru.
+        appliedWordWrap = null
+        appliedReadOnly = null
+
+        if (initialLine > 0) {
+            editor.post {
+                if (released || currentTabId != tabId) return@post
+                val count = editor.lineCount
+                if (count > 0) {
+                    val safeLine = initialLine.coerceIn(0, count - 1)
+                    editor.setSelection(safeLine, 0)
+                    editor.ensureSelectionVisible()
+                }
+            }
+        }
+    }
+
+    fun applyOptions(wordWrap: Boolean, readOnly: Boolean, fontSizeSp: Float) {
+        if (released) return
+        if (appliedWordWrap != wordWrap) {
+            editor.isWordwrap = wordWrap
+            appliedWordWrap = wordWrap
+        }
+        if (appliedReadOnly != readOnly) {
+            editor.isEditable = !readOnly
+            appliedReadOnly = readOnly
+        }
+        val clamped = fontSizeSp.coerceIn(SessionStore.MIN_FONT_SP, SessionStore.MAX_FONT_SP)
+        if (appliedFontSp.isNaN() || abs(appliedFontSp - clamped) > 0.05f) {
+            appliedFontSp = clamped
+            editor.setTextSize(clamped)
+        }
+    }
+
+    fun undo() {
+        if (released || !editor.isEditable) return
+        if (editor.canUndo()) {
+            editor.undo()
+            onUndoRedoChanged?.invoke(editor.canUndo(), editor.canRedo())
+        }
+    }
+
+    fun redo() {
+        if (released || !editor.isEditable) return
+        if (editor.canRedo()) {
+            editor.redo()
+            onUndoRedoChanged?.invoke(editor.canUndo(), editor.canRedo())
+        }
+    }
+
+    fun insertSymbol(symbol: String) {
+        if (released || !editor.isEditable) return
+        editor.commitText(symbol)
+        onContentMutated?.invoke(editor.canUndo(), editor.canRedo())
+    }
+
+    fun flushToCallback() {
+        if (released) return
+        val tabId = currentTabId ?: return
+        val text = editor.text.toString()
+        val line = editor.firstVisibleLine.coerceAtLeast(0)
+        onFlushBuffer?.invoke(tabId, text, line, editor.canUndo(), editor.canRedo())
+    }
+
+    fun release() {
+        if (released) return
+        flushToCallback()
+        released = true
+        onContentMutated = null
+        onUndoRedoChanged = null
+        onFontSizeChanged = null
+        onFlushBuffer = null
+        editor.release()
+    }
+
+    private fun buildColorScheme(p: EditorPalette): EditorColorScheme {
+        val scheme = if (p.isDark) SchemeDarcula() else EditorColorScheme()
+        val bg = p.background or 0xFF000000.toInt()
+        val accent = p.primary or 0xFF000000.toInt()
+        val text = p.text or 0xFF000000.toInt()
+        val muted = p.muted or 0xFF000000.toInt()
+
+        scheme.setColor(EditorColorScheme.WHOLE_BACKGROUND, bg)
+        scheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, p.gutterBackground)
+        scheme.setColor(EditorColorScheme.LINE_NUMBER, muted)
+        scheme.setColor(EditorColorScheme.LINE_NUMBER_CURRENT, text)
+        scheme.setColor(EditorColorScheme.LINE_DIVIDER, p.divider)
+        scheme.setColor(EditorColorScheme.CURRENT_LINE, p.currentLine)
+        scheme.setColor(EditorColorScheme.SELECTED_TEXT_BACKGROUND, p.selection)
+        scheme.setColor(EditorColorScheme.SELECTION_HANDLE, accent)
+        scheme.setColor(EditorColorScheme.SELECTION_INSERT, accent)
+        scheme.setColor(
+            EditorColorScheme.MATCHED_TEXT_BACKGROUND,
+            ColorUtils.setAlphaComponent(accent, 0x4D),
+        )
+        scheme.setColor(EditorColorScheme.HIGHLIGHTED_DELIMITERS_FOREGROUND, accent)
+        scheme.setColor(EditorColorScheme.BLOCK_LINE, p.divider)
+        scheme.setColor(
+            EditorColorScheme.BLOCK_LINE_CURRENT,
+            ColorUtils.setAlphaComponent(muted, 0xAA),
+        )
+        scheme.setColor(EditorColorScheme.NON_PRINTABLE_CHAR, ColorUtils.setAlphaComponent(muted, 0x80))
+        scheme.setColor(EditorColorScheme.SCROLL_BAR_THUMB, ColorUtils.setAlphaComponent(muted, 0x66))
+        scheme.setColor(
+            EditorColorScheme.SCROLL_BAR_THUMB_PRESSED,
+            ColorUtils.setAlphaComponent(muted, 0xAA),
+        )
+        scheme.setColor(EditorColorScheme.LINE_NUMBER_PANEL, p.panel)
+        scheme.setColor(EditorColorScheme.LINE_NUMBER_PANEL_TEXT, text)
+        scheme.setColor(EditorColorScheme.TEXT_ACTION_WINDOW_BACKGROUND, p.panel)
+        scheme.setColor(EditorColorScheme.TEXT_ACTION_WINDOW_ICON_COLOR, text)
+        scheme.setColor(EditorColorScheme.TEXT_NORMAL, text)
+        scheme.setColor(EditorColorScheme.IDENTIFIER_NAME, text)
+        scheme.setColor(EditorColorScheme.IDENTIFIER_VAR, text)
+        return scheme
+    }
+}
+
+@Composable
+fun SoraEditorView(
+    controller: SoraEditorController,
+    tabId: String,
+    loadToken: String,
+    text: String,
+    initialLine: Int,
+    wordWrap: Boolean,
+    readOnly: Boolean,
+    fontSizeSp: Float,
+    onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
+    onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
+    onFontSizeChanged: (Float) -> Unit,
+    onFlushBuffer: (tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.background.luminance() < 0.5f
+    val palette = EditorPalette(
+        isDark = isDark,
+        background = scheme.background.toArgb(),
+        gutterBackground = scheme.surface.toArgb(),
+        currentLine = scheme.surfaceContainerLow.toArgb(),
+        text = scheme.onBackground.toArgb(),
+        muted = scheme.onSurfaceVariant.toArgb(),
+        primary = scheme.primary.toArgb(),
+        selection = scheme.primaryContainer.copy(alpha = if (isDark) 0.55f else 0.7f).toArgb(),
+        divider = scheme.outlineVariant.toArgb(),
+        panel = scheme.surfaceContainerHigh.toArgb(),
+    )
+
+    val latestOnMutated = rememberUpdatedState(onContentMutated)
+    val latestOnUndoRedo = rememberUpdatedState(onUndoRedoChanged)
+    val latestOnFontSize = rememberUpdatedState(onFontSizeChanged)
+    val latestOnFlush = rememberUpdatedState(onFlushBuffer)
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            val editor = CodeEditor(ctx)
+            val holder = SoraEditorHolder(editor).apply {
+                onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) }
+                onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) }
+                onFontSizeChanged = { sp -> latestOnFontSize.value(sp) }
+                onFlushBuffer = { id, content, line, canUndo, canRedo ->
+                    latestOnFlush.value(id, content, line, canUndo, canRedo)
+                }
+            }
+            editor.tag = holder
+            controller.holder = holder
+            editor
+        },
+        update = { editor ->
+            val holder = editor.tag as? SoraEditorHolder ?: return@AndroidView
+            holder.onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) }
+            holder.onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) }
+            holder.onFontSizeChanged = { sp -> latestOnFontSize.value(sp) }
+            holder.onFlushBuffer = { id, content, line, canUndo, canRedo ->
+                latestOnFlush.value(id, content, line, canUndo, canRedo)
+            }
+            controller.holder = holder
+            holder.applyPalette(palette)
+            holder.applyContentIfNeeded(
+                tabId = tabId,
+                loadToken = loadToken,
+                text = text,
+                initialLine = initialLine,
+            )
+            holder.applyOptions(
+                wordWrap = wordWrap,
+                readOnly = readOnly,
+                fontSizeSp = fontSizeSp,
+            )
+        },
+        onRelease = { editor ->
+            val holder = editor.tag as? SoraEditorHolder
+            if (controller.holder === holder) {
+                controller.holder = null
+            }
+            holder?.release() ?: editor.release()
+        },
+    )
+}

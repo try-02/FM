@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -48,12 +48,15 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -110,6 +113,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileRepository
+import com.fmanager.org.data.TextFileRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -120,7 +124,13 @@ private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
+fun BrowserScreen(
+    vm: BrowserViewModel,
+    openEditorTabCount: Int,
+    onOpenEditor: () -> Unit,
+    onOpenFileInEditor: (File) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val opActive by vm.opActive.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -142,6 +152,14 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             .startsWith(trash.toPath().toAbsolutePath().normalize())
     }
     val selecting = ui.selected.isNotEmpty()
+    val selectedSingleFileItem = remember(ui.selected, ui.items) {
+        if (ui.selected.size == 1) {
+            val selectedPath = ui.selected.first()
+            ui.items.firstOrNull { it.path == selectedPath }?.takeIf { !it.isDir }
+        } else {
+            null
+        }
+    }
 
     var lastPath by rememberSaveable { mutableStateOf(ui.current.absolutePath) }
     LaunchedEffect(ui.current.absolutePath) {
@@ -213,6 +231,21 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                 )
                 SectionLabel(stringResource(R.string.drawer_tools))
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.editor_title)) },
+                    icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                    badge = {
+                        if (openEditorTabCount > 0) {
+                            Text(openEditorTabCount.toString())
+                        }
+                    },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenEditor()
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.trash_title)) },
                     icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
@@ -317,12 +350,25 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         if (selecting) {
                             SelectionBar(
                                 count = ui.selected.size,
+                                showFileMoreActions = selectedSingleFileItem != null,
                                 onCopy = { vm.copySelection(move = false) },
                                 onMove = { vm.copySelection(move = true) },
                                 onRename = {
                                     vm.setDialog(DialogType.RENAME, File(ui.selected.first()))
                                 },
                                 onDelete = { vm.setDialog(DialogType.DELETE) },
+                                onEditAsText = {
+                                    selectedSingleFileItem?.let { item ->
+                                        vm.clearSelection()
+                                        onOpenFileInEditor(item.file)
+                                    }
+                                },
+                                onOpenWithOther = {
+                                    selectedSingleFileItem?.let { item ->
+                                        vm.clearSelection()
+                                        scope.launch { openWithSystem(context, item.file) }
+                                    }
+                                },
                                 contentInsets = bottomAndHorizontalInsets,
                             )
                         }
@@ -369,6 +415,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                     when {
                                         selecting -> vm.toggleSelect(item)
                                         item.isDir -> vm.load(item.file)
+                                        TextFileRepository.isKnownTextFile(item.name) ->
+                                            onOpenFileInEditor(item.file)
                                         else -> scope.launch { openWithSystem(context, item.file) }
                                     }
                                 },
@@ -617,12 +665,17 @@ private fun ClipboardBar(
 @Composable
 private fun SelectionBar(
     count: Int,
+    showFileMoreActions: Boolean,
     onCopy: () -> Unit,
     onMove: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onEditAsText: () -> Unit,
+    onOpenWithOther: () -> Unit,
     contentInsets: WindowInsets,
 ) {
+    var moreExpanded by remember { mutableStateOf(false) }
+
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Row(
             modifier = Modifier
@@ -642,6 +695,38 @@ private fun SelectionBar(
                 onClick = onDelete,
                 tint = MaterialTheme.colorScheme.error,
             )
+            if (showFileMoreActions) {
+                Box {
+                    ActionButton(
+                        icon = Icons.Filled.MoreVert,
+                        label = stringResource(R.string.action_more),
+                        onClick = { moreExpanded = true },
+                    )
+                    DropdownMenu(
+                        expanded = moreExpanded,
+                        onDismissRequest = { moreExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_edit_as_text)) },
+                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                            onClick = {
+                                moreExpanded = false
+                                onEditAsText()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_open_with)) },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                            },
+                            onClick = {
+                                moreExpanded = false
+                                onOpenWithOther()
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -656,7 +741,13 @@ private fun ActionButton(
     TextButton(onClick = onClick) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(icon, contentDescription = null, tint = tint)
-            Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
