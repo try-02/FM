@@ -1,9 +1,10 @@
-// AGP 9+ menyertakan Kotlin secara bawaan (built-in Kotlin),
-// jadi plugin org.jetbrains.kotlin.android TIDAK diterapkan.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Nomor run GitHub Actions dipakai sebagai nomor build. Di luar CI bernilai 1.
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 android {
     namespace = "com.fmanager.org"
@@ -19,13 +20,32 @@ android {
         applicationId = "com.fmanager.org"
         minSdk = 33
         targetSdk = 36 // minimum Google Play untuk submit baru (31 Agustus 2026)
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.1.0-$buildNumber"
+    }
+
+    signingConfigs {
+        // Hanya dibuat jika workflow menyediakan keystore.
+        System.getenv("KEYSTORE_PATH")?.let { path ->
+            create("ci") {
+                storeFile = file(path)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("ci")?.let { signingConfig = it }
+        }
         release {
-            isMinifyEnabled = false
+            // Dipakai untuk menilai kelancaran. Build debug Compose jauh lebih lambat.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfigs.findByName("ci")?.let { signingConfig = it }
         }
     }
 
@@ -37,6 +57,16 @@ android {
     buildFeatures {
         compose = true
     }
+
+    lint {
+        textReport = true // laporan teks, mudah disalin ke chatbot
+    }
+}
+
+composeCompiler {
+    // Laporan stabilitas dan rekomposisi.
+    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    metricsDestination = layout.buildDirectory.dir("compose_compiler")
 }
 
 dependencies {

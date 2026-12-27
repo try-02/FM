@@ -1,0 +1,102 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test, Lint, Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: coba1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_CACHE_ENCRYPTION_KEY }}
+          cache-read-only: false
+          add-job-summary: always
+
+      - name: Siapkan keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          test -s "$RUNNER_TEMP/release.keystore"
+
+      - name: Test, lint, dan build
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          NO_COLOR: "1"
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease \
+            --continue --no-daemon --stacktrace --console=plain
+
+      - name: Beri nama APK
+        if: ${{ !cancelled() }}
+        run: |
+          for type in debug release; do
+            src="app/build/outputs/apk/$type/app-$type.apk"
+            if [ -f "$src" ]; then
+              cp "$src" "$RUNNER_TEMP/fmanager-$type-$GITHUB_RUN_NUMBER.apk"
+            fi
+          done
+
+      - name: Upload APK release
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/fmanager-release-${{ github.run_number }}.apk
+          archive: false
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload APK debug
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/fmanager-debug-${{ github.run_number }}.apk
+          archive: false
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Rapikan nama laporan Compose
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -d app/build/compose_compiler ]; then
+            find app/build/compose_compiler -depth -type f -name '*:*' -print0 |
+            while IFS= read -r -d '' file; do
+              mv "$file" "${file//:/_}"
+            done
+          fi
+
+      - name: Upload laporan
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: laporan-${{ github.run_number }}
+          path: |
+            coba1/app/build/reports/
+            coba1/app/build/compose_compiler/
+          retention-days: 7
+          if-no-files-found: warn

@@ -1,6 +1,15 @@
-// AGP 9.5.3 (rilis stabil terbaru di Google Maven, 26 Des 2026).
-// AGP 9.5 memakai KGP default 2.2.10 (built-in Kotlin); Compose compiler plugin dipasang dengan versi yang sama.
-// AGP 9.6.0 belum tersedia sebagai rilis stabil (hanya rc01), jadi belum dipakai.
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // AGP 9 memakai built-in Kotlin. Baris ini menetapkan versinya secara eksplisit.
+        // Harus sama dengan versi plugin Compose di bawah.
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+    }
+}
+
 plugins {
     id("com.android.application") version "9.5.3" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false

@@ -76,11 +76,8 @@ jobs:
           name: pos-offline-release-signed-apk
           path: |
             ${{ steps.sign_app.outputs.signedReleaseFile }}
-            coba1/shared/schemas/**/*.json
             coba1/app/build/reports/
             coba1/app/build/stability/
             coba1/app/build/compose_compiler/
-            coba1/shared/build/reports/
-            coba1/shared/build/compose_compiler/
           retention-days: 1
           if-no-files-found: error
