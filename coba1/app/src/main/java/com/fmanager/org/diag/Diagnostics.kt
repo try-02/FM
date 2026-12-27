@@ -3,6 +3,7 @@ package com.fmanager.org.diag
 import android.content.Context
 import android.os.Build
 import android.os.StrictMode
+import android.os.strictmode.DiskReadViolation
 import com.fmanager.org.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,6 +25,15 @@ object Diagnostics {
     private const val STRICT_FILE = "strictmode.log"
     private const val MAX_CRASH_BYTES = 64 * 1024
     private const val MAX_STRICT_BYTES = 128 * 1024
+
+    // Noise DiskReadViolation bawaan ROM MIUI/HyperOS & MediaTek yang terbukti dari log perangkat.
+    // Hanya disaring bila tidak ada frame com.fmanager.org. di stack trace.
+    private val VENDOR_DISK_READ_PREFIXES = arrayOf(
+        "com.mediatek.boostfwk.",
+        "com.mediatek.scnmodule.",
+        "miui.util.font.",
+        "android.app.TaskSnapshotHelperImpl",
+    )
 
     private val strictLock = Any()
     private val strictExecutor = Executors.newSingleThreadExecutor()
@@ -116,6 +126,7 @@ object Diagnostics {
     }
 
     private fun appendStrictViolation(appContext: Context, kind: String, violation: Throwable) {
+        if (isVendorDiskReadNoise(kind, violation)) return
         synchronized(strictLock) {
             try {
                 val file = diagFile(appContext, STRICT_FILE)
@@ -133,6 +144,15 @@ object Diagnostics {
             } catch (_: IOException) {
                 // Abaikan error penulisan log diagnostik agar app debug tetap berjalan.
             }
+        }
+    }
+
+    private fun isVendorDiskReadNoise(kind: String, violation: Throwable): Boolean {
+        if (kind != "THREAD" || violation !is DiskReadViolation) return false
+        val frames = violation.stackTrace
+        if (frames.any { it.className.startsWith("com.fmanager.org.") }) return false
+        return frames.any { frame ->
+            VENDOR_DISK_READ_PREFIXES.any { prefix -> frame.className.startsWith(prefix) }
         }
     }
 

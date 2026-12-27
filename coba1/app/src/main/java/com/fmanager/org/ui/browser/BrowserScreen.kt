@@ -110,7 +110,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -367,7 +369,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                     when {
                                         selecting -> vm.toggleSelect(item)
                                         item.isDir -> vm.load(item.file)
-                                        else -> openWithSystem(context, item.file)
+                                        else -> scope.launch { openWithSystem(context, item.file) }
                                     }
                                 },
                                 onLongClick = { vm.toggleSelect(item) },
@@ -753,12 +755,20 @@ private fun iconFor(item: FileItem): ImageVector = when {
     else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
 
-/** Membuka file dengan app lain lewat FileProvider. */
-private fun openWithSystem(context: Context, file: File) {
+/** Membuka file dengan app lain lewat FileProvider. Resolusi URI & MIME dijalankan di thread IO. */
+private suspend fun openWithSystem(context: Context, file: File) {
     try {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val mime = MimeTypeMap.getSingleton()
-            .getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT)) ?: "*/*"
+        val appContext = context.applicationContext
+        val (uri, mime) = withContext(Dispatchers.IO) {
+            val resolvedUri = FileProvider.getUriForFile(
+                appContext,
+                "${appContext.packageName}.fileprovider",
+                file,
+            )
+            val resolvedMime = MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT)) ?: "*/*"
+            resolvedUri to resolvedMime
+        }
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
