@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
@@ -79,7 +79,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +95,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
@@ -105,6 +105,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileRepository
@@ -117,8 +118,8 @@ private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
-    val ui by vm.ui.collectAsState()
-    val opActive by vm.opActive.collectAsState()
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val opActive by vm.opActive.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources by rememberUpdatedState(LocalResources.current)
     val locale = LocalLocale.current.platformLocale
@@ -163,7 +164,11 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan.
     LaunchedEffect(Unit) {
         vm.snack.collect { s ->
-            val text = resources.getString(s.msg.textRes, s.count)
+            val text = if (s.msg.isPlural) {
+                resources.getQuantityString(s.msg.textRes, s.count, s.count)
+            } else {
+                resources.getString(s.msg.textRes)
+            }
             val action = if (s.undo != null) resources.getString(R.string.undo) else null
             val result = snackbar.showSnackbar(
                 message = text,
@@ -232,7 +237,15 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             topBar = {
                 if (selecting) {
                     TopAppBar(
-                        title = { Text(stringResource(R.string.selected_count, ui.selected.size)) },
+                        title = {
+                            Text(
+                                pluralStringResource(
+                                    R.plurals.selected_count,
+                                    ui.selected.size,
+                                    ui.selected.size,
+                                ),
+                            )
+                        },
                         navigationIcon = {
                             IconButton(onClick = vm::clearSelection) {
                                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.top_clear))
@@ -394,7 +407,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
 @Composable
 private fun OperationBarSlot(vm: BrowserViewModel, contentInsets: WindowInsets) {
-    val op by vm.op.collectAsState()
+    val op by vm.op.collectAsStateWithLifecycle()
     op?.let { progress ->
         OperationBar(progress, onCancel = vm::cancelOperation, contentInsets = contentInsets)
     }
@@ -583,7 +596,11 @@ private fun ClipboardBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(if (move) R.string.clip_move else R.string.clip_copy, count),
+                text = pluralStringResource(
+                    if (move) R.plurals.clip_move else R.plurals.clip_copy,
+                    count,
+                    count,
+                ),
                 modifier = Modifier.weight(1f).padding(start = 4.dp),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -650,7 +667,7 @@ private fun DeleteDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.delete_title, count)) },
+        title = { Text(pluralStringResource(R.plurals.delete_title, count, count)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.delete_text))
@@ -728,11 +745,10 @@ private fun CenteredMessage(text: String) {
     }
 }
 
-@Suppress("DEPRECATION") // Icons.AutoMirrored.Filled.InsertDriveFile tidak bisa di-resolve di build ini
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS -> Icons.Filled.Image
-    else -> Icons.Filled.InsertDriveFile
+    else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
 
 /** Membuka file dengan app lain lewat FileProvider. */
