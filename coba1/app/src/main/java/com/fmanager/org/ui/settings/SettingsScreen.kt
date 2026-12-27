@@ -1,10 +1,12 @@
 package com.fmanager.org.ui.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -20,12 +22,15 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.Prefs
 import com.fmanager.org.data.ThemeMode
@@ -33,10 +38,10 @@ import com.fmanager.org.data.ThemeMode
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
-    val theme by prefs.theme.collectAsState()
-    val dynamic by prefs.dynamicColor.collectAsState()
-    val amoled by prefs.amoled.collectAsState()
-    val hidden by prefs.showHidden.collectAsState()
+    val theme by prefs.theme.collectAsStateWithLifecycle()
+    val dynamic by prefs.dynamicColor.collectAsStateWithLifecycle()
+    val amoled by prefs.amoled.collectAsStateWithLifecycle()
+    val hidden by prefs.showHidden.collectAsStateWithLifecycle()
 
     BackHandler(onBack = onBack)
 
@@ -58,14 +63,20 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionTitle(stringResource(R.string.settings_theme))
-            ThemeMode.entries.forEach { mode ->
-                ListItem(
-                    modifier = Modifier.clickable { prefs.setTheme(mode) },
-                    leadingContent = {
-                        RadioButton(selected = theme == mode, onClick = { prefs.setTheme(mode) })
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                ) { Text(themeLabel(mode)) }
+            Column(modifier = Modifier.selectableGroup()) {
+                ThemeMode.entries.forEach { mode ->
+                    ListItem(
+                        modifier = Modifier.selectable(
+                            selected = theme == mode,
+                            onClick = { prefs.setTheme(mode) },
+                            role = Role.RadioButton,
+                        ),
+                        leadingContent = {
+                            RadioButton(selected = theme == mode, onClick = null)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    ) { Text(themeLabel(mode)) }
+                }
             }
 
             SectionTitle(stringResource(R.string.settings_section_appearance))
@@ -90,7 +101,7 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
                 onChange = prefs::setShowHidden,
             )
 
-            SectionTitle(stringResource(R.string.settings_language))
+            SectionTitle(stringResource(R.string.settings_section_general))
             ListItem(
                 supportingContent = { Text(stringResource(R.string.settings_language_desc)) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -105,7 +116,9 @@ private fun SectionTitle(text: String) {
         text = text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
+        modifier = Modifier
+            .padding(start = 16.dp, top = 20.dp, bottom = 4.dp)
+            .semantics { heading() },
     )
 }
 
@@ -117,9 +130,13 @@ private fun SwitchItem(
     onChange: (Boolean) -> Unit,
 ) {
     ListItem(
-        modifier = Modifier.clickable { onChange(!checked) },
+        modifier = Modifier.toggleable(
+            value = checked,
+            onValueChange = onChange,
+            role = Role.Switch,
+        ),
         supportingContent = { Text(description) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     ) { Text(title) }
 }

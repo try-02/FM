@@ -54,8 +54,15 @@ object FileRepository {
     ): List<FileItem> = withContext(Dispatchers.IO) {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
-        val entries = ArrayList<SortEntry>()
         val dirPath = dir.toPath()
+        val trashPath = trashDir.toPath().toAbsolutePath().normalize()
+        // Folder sampah belum ada sebelum penghapusan pertama: tampilkan kosong, bukan error baca.
+        if (dirPath.toAbsolutePath().normalize() == trashPath &&
+            !Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            return@withContext emptyList()
+        }
+        val entries = ArrayList<SortEntry>()
         try {
             Files.newDirectoryStream(dirPath).use { stream ->
                 for (entry in stream) {

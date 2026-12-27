@@ -14,7 +14,10 @@
     <string name="top_refresh">Refresh</string>
     <string name="top_clear">Clear selection</string>
     <string name="top_select_all">Select all</string>
-    <string name="selected_count">%d selected</string>
+    <plurals name="selected_count">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
     <string name="action_copy">Copy</string>
     <string name="action_move">Move</string>
     <string name="action_rename">Rename</string>
@@ -22,12 +25,20 @@
     <string name="action_paste">Paste</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_new_folder">New folder</string>
-    <string name="clip_copy">%d item ready to copy</string>
-    <string name="clip_move">%d item ready to move</string>
-    <string name="op_cancel">Cancel operation</string>
+    <plurals name="clip_copy">
+        <item quantity="one">%d item ready to copy</item>
+        <item quantity="other">%d items ready to copy</item>
+    </plurals>
+    <plurals name="clip_move">
+        <item quantity="one">%d item ready to move</item>
+        <item quantity="other">%d items ready to move</item>
+    </plurals>
 
     <!-- Dialogs -->
-    <string name="delete_title">Delete %d item?</string>
+    <plurals name="delete_title">
+        <item quantity="one">Delete %d item?</item>
+        <item quantity="other">Delete %d items?</item>
+    </plurals>
     <string name="delete_text">Move to Trash lets you restore items later. Permanent delete cannot be undone.</string>
     <string name="delete_trash">Move to Trash</string>
     <string name="delete_forever">Delete permanently</string>
@@ -51,8 +62,14 @@
     <string name="op_deleting">Deleting</string>
 
     <!-- Snackbars -->
-    <string name="snack_trashed">%d item moved to Trash</string>
-    <string name="snack_deleted">%d item deleted</string>
+    <plurals name="snack_trashed">
+        <item quantity="one">%d item moved to Trash</item>
+        <item quantity="other">%d items moved to Trash</item>
+    </plurals>
+    <plurals name="snack_deleted">
+        <item quantity="one">%d item deleted</item>
+        <item quantity="other">%d items deleted</item>
+    </plurals>
     <string name="snack_pasted">Done</string>
     <string name="snack_renamed">Renamed</string>
     <string name="snack_folder_created">Folder created</string>
@@ -75,6 +92,7 @@
     <string name="settings_amoled_desc">Black background in dark theme</string>
     <string name="settings_hidden">Show hidden files</string>
     <string name="settings_hidden_desc">Files and folders starting with a dot</string>
+    <string name="settings_section_general">General</string>
     <string name="settings_language">Language</string>
     <string name="settings_language_desc">Follows the device language (Indonesian or English)</string>
     <string name="settings_section_appearance">Appearance</string>

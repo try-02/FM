@@ -14,7 +14,9 @@
     <string name="top_refresh">Muat ulang</string>
     <string name="top_clear">Batalkan pilihan</string>
     <string name="top_select_all">Pilih semua</string>
-    <string name="selected_count">%d dipilih</string>
+    <plurals name="selected_count">
+        <item quantity="other">%d dipilih</item>
+    </plurals>
     <string name="action_copy">Salin</string>
     <string name="action_move">Pindah</string>
     <string name="action_rename">Ganti nama</string>
@@ -22,12 +24,17 @@
     <string name="action_paste">Tempel</string>
     <string name="action_cancel">Batal</string>
     <string name="action_new_folder">Folder baru</string>
-    <string name="clip_copy">%d item siap disalin</string>
-    <string name="clip_move">%d item siap dipindah</string>
-    <string name="op_cancel">Batalkan operasi</string>
+    <plurals name="clip_copy">
+        <item quantity="other">%d item siap disalin</item>
+    </plurals>
+    <plurals name="clip_move">
+        <item quantity="other">%d item siap dipindah</item>
+    </plurals>
 
     <!-- Dialogs -->
-    <string name="delete_title">Hapus %d item?</string>
+    <plurals name="delete_title">
+        <item quantity="other">Hapus %d item?</item>
+    </plurals>
     <string name="delete_text">Memindahkan ke Sampah memungkinkan item dipulihkan nanti. Hapus permanen tidak bisa dibatalkan.</string>
     <string name="delete_trash">Pindah ke Sampah</string>
     <string name="delete_forever">Hapus permanen</string>
@@ -51,8 +58,12 @@
     <string name="op_deleting">Menghapus</string>
 
     <!-- Snackbars -->
-    <string name="snack_trashed">%d item dipindah ke Sampah</string>
-    <string name="snack_deleted">%d item dihapus</string>
+    <plurals name="snack_trashed">
+        <item quantity="other">%d item dipindah ke Sampah</item>
+    </plurals>
+    <plurals name="snack_deleted">
+        <item quantity="other">%d item dihapus</item>
+    </plurals>
     <string name="snack_pasted">Selesai</string>
     <string name="snack_renamed">Nama berhasil diganti</string>
     <string name="snack_folder_created">Folder dibuat</string>
@@ -75,6 +86,7 @@
     <string name="settings_amoled_desc">Latar hitam pada tema gelap</string>
     <string name="settings_hidden">Tampilkan file tersembunyi</string>
     <string name="settings_hidden_desc">File dan folder yang diawali titik</string>
+    <string name="settings_section_general">Umum</string>
     <string name="settings_language">Bahasa</string>
     <string name="settings_language_desc">Mengikuti bahasa perangkat (Indonesia atau Inggris)</string>
     <string name="settings_section_appearance">Tampilan</string>

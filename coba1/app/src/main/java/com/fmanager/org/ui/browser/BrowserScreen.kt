@@ -17,18 +17,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -38,13 +47,12 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -58,6 +66,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,26 +79,33 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileRepository
@@ -102,20 +118,44 @@ private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
-    val ui by vm.ui.collectAsState()
-    val opActive by vm.opActive.collectAsState()
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val opActive by vm.opActive.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val resources by rememberUpdatedState(LocalResources.current)
-    val locale = resources.configuration.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
+    val locale = LocalLocale.current.platformLocale
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val listState = rememberLazyListState()
+    // Material 3 1.5.0: enterAlwaysScrollBehavior menerima LazyListState.
+    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(lazyListState = listState)
 
     val root = remember { FileRepository.storageRoot }
     val trash = remember { FileRepository.trashDir }
     val atRoot = ui.current.absolutePath == root.absolutePath
     val atTrash = ui.current.absolutePath == trash.absolutePath
+    val insideTrash = remember(ui.current.absolutePath, trash.absolutePath) {
+        ui.current.toPath().toAbsolutePath().normalize()
+            .startsWith(trash.toPath().toAbsolutePath().normalize())
+    }
     val selecting = ui.selected.isNotEmpty()
+
+    var lastPath by rememberSaveable { mutableStateOf(ui.current.absolutePath) }
+    LaunchedEffect(ui.current.absolutePath) {
+        val newPath = ui.current.absolutePath
+        if (lastPath != newPath) {
+            lastPath = newPath
+            scrollBehavior.state.heightOffset = 0f
+            scrollBehavior.state.contentOffset = 0f
+            listState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(selecting) {
+        if (selecting) {
+            scrollBehavior.state.heightOffset = 0f
+        }
+    }
 
     LaunchedEffect(locale) {
         vm.refreshIfLocaleChanged(locale)
@@ -124,7 +164,11 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan.
     LaunchedEffect(Unit) {
         vm.snack.collect { s ->
-            val text = resources.getString(s.msg.textRes, s.count)
+            val text = if (s.msg.isPlural) {
+                resources.getQuantityString(s.msg.textRes, s.count, s.count)
+            } else {
+                resources.getString(s.msg.textRes)
+            }
             val action = if (s.undo != null) resources.getString(R.string.undo) else null
             val result = snackbar.showSnackbar(
                 message = text,
@@ -189,10 +233,19 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         },
     ) {
         Scaffold(
+            modifier = if (selecting) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             topBar = {
                 if (selecting) {
                     TopAppBar(
-                        title = { Text(stringResource(R.string.selected_count, ui.selected.size)) },
+                        title = {
+                            Text(
+                                pluralStringResource(
+                                    R.plurals.selected_count,
+                                    ui.selected.size,
+                                    ui.selected.size,
+                                ),
+                            )
+                        },
                         navigationIcon = {
                             IconButton(onClick = vm::clearSelection) {
                                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.top_clear))
@@ -230,32 +283,45 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.top_refresh))
                             }
                         },
+                        scrollBehavior = scrollBehavior,
                     )
                 }
             },
             bottomBar = {
-                Column {
-                    OperationBarSlot(vm)
-                    if (!opActive && !selecting) {
-                        ui.clipboard?.let { cb ->
-                            ClipboardBar(
-                                count = cb.files.size,
-                                move = cb.move,
-                                onCancel = vm::clearClipboard,
-                                onPaste = vm::paste,
+                val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                val horizontalInsets = bottomInsets.only(WindowInsetsSides.Horizontal)
+                val bottomAndHorizontalInsets =
+                    bottomInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                val hasClipboardBar = !opActive && !selecting && ui.clipboard != null
+                if (opActive || hasClipboardBar || selecting) {
+                    Column {
+                        OperationBarSlot(
+                            vm = vm,
+                            contentInsets = if (!hasClipboardBar && !selecting) bottomAndHorizontalInsets else horizontalInsets,
+                        )
+                        if (hasClipboardBar) {
+                            ui.clipboard?.let { cb ->
+                                ClipboardBar(
+                                    count = cb.files.size,
+                                    move = cb.move,
+                                    onCancel = vm::clearClipboard,
+                                    onPaste = vm::paste,
+                                    contentInsets = bottomAndHorizontalInsets,
+                                )
+                            }
+                        }
+                        if (selecting) {
+                            SelectionBar(
+                                count = ui.selected.size,
+                                onCopy = { vm.copySelection(move = false) },
+                                onMove = { vm.copySelection(move = true) },
+                                onRename = {
+                                    vm.setDialog(DialogType.RENAME, File(ui.selected.first()))
+                                },
+                                onDelete = { vm.setDialog(DialogType.DELETE) },
+                                contentInsets = bottomAndHorizontalInsets,
                             )
                         }
-                    }
-                    if (selecting) {
-                        SelectionBar(
-                            count = ui.selected.size,
-                            onCopy = { vm.copySelection(move = false) },
-                            onMove = { vm.copySelection(move = true) },
-                            onRename = {
-                                vm.setDialog(DialogType.RENAME, File(ui.selected.first()))
-                            },
-                            onDelete = { vm.setDialog(DialogType.DELETE) },
-                        )
                     }
                 }
             },
@@ -274,10 +340,15 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     root = root,
                     onNavigate = { vm.load(it) },
                 )
+                if (ui.loading && ui.items.isNotEmpty()) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
                 when {
                     ui.readError -> CenteredMessage(stringResource(R.string.read_error))
+                    ui.loading && ui.items.isEmpty() -> CenteredLoading()
                     !ui.loading && ui.items.isEmpty() -> CenteredMessage(stringResource(R.string.folder_empty))
                     else -> LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 88.dp),
                     ) {
@@ -309,6 +380,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     when (ui.dialog) {
         DialogType.DELETE -> DeleteDialog(
             count = ui.selected.size,
+            allowTrash = !insideTrash,
             onTrash = { vm.deleteSelected(permanent = false) },
             onForever = { vm.deleteSelected(permanent = true) },
             onDismiss = { vm.setDialog(DialogType.NONE) },
@@ -334,10 +406,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 // ---------- Komponen kecil ----------
 
 @Composable
-private fun OperationBarSlot(vm: BrowserViewModel) {
-    val op by vm.op.collectAsState()
+private fun OperationBarSlot(vm: BrowserViewModel, contentInsets: WindowInsets) {
+    val op by vm.op.collectAsStateWithLifecycle()
     op?.let { progress ->
-        OperationBar(progress, onCancel = vm::cancelOperation)
+        OperationBar(progress, onCancel = vm::cancelOperation, contentInsets = contentInsets)
     }
 }
 
@@ -375,17 +447,32 @@ private fun Breadcrumb(current: File, root: File, onNavigate: (File) -> Unit) {
     ) {
         segments.forEachIndexed { i, (file, label) ->
             if (i > 0) {
-                Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "›",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { hideFromAccessibility() },
+                )
             }
             val isLast = i == segments.lastIndex
-            TextButton(onClick = { if (!isLast) onNavigate(file) }) {
+            if (isLast) {
                 Text(
                     text = label,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isLast) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
+            } else {
+                TextButton(onClick = { onNavigate(file) }) {
+                    Text(
+                        text = label,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -405,6 +492,10 @@ private fun FileRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowBg)
+            .then(
+                if (selecting) Modifier.semantics { this.selected = selected }
+                else Modifier
+            )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         supportingContent = {
             Text(
@@ -464,9 +555,14 @@ private fun SelectMark(selected: Boolean) {
 }
 
 @Composable
-private fun OperationBar(op: OpProgress, onCancel: () -> Unit) {
+private fun OperationBar(op: OpProgress, onCancel: () -> Unit, contentInsets: WindowInsets) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 2.dp) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(contentInsets)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(op.title),
@@ -484,14 +580,27 @@ private fun OperationBar(op: OpProgress, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun ClipboardBar(count: Int, move: Boolean, onCancel: () -> Unit, onPaste: () -> Unit) {
+private fun ClipboardBar(
+    count: Int,
+    move: Boolean,
+    onCancel: () -> Unit,
+    onPaste: () -> Unit,
+    contentInsets: WindowInsets,
+) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(contentInsets)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(if (move) R.string.clip_move else R.string.clip_copy, count),
+                text = pluralStringResource(
+                    if (move) R.plurals.clip_move else R.plurals.clip_copy,
+                    count,
+                    count,
+                ),
                 modifier = Modifier.weight(1f).padding(start = 4.dp),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -508,10 +617,14 @@ private fun SelectionBar(
     onMove: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    contentInsets: WindowInsets,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(contentInsets)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             ActionButton(Icons.Filled.ContentCopy, stringResource(R.string.action_copy), onCopy)
@@ -547,24 +660,45 @@ private fun ActionButton(
 @Composable
 private fun DeleteDialog(
     count: Int,
+    allowTrash: Boolean,
     onTrash: () -> Unit,
     onForever: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.delete_title, count)) },
-        text = { Text(stringResource(R.string.delete_text)) },
-        confirmButton = {
-            TextButton(onClick = { onDismiss(); onTrash() }) { Text(stringResource(R.string.delete_trash)) }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = { onDismiss(); onForever() }) {
-                    Text(stringResource(R.string.delete_forever), color = MaterialTheme.colorScheme.error)
+        title = { Text(pluralStringResource(R.plurals.delete_title, count, count)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.delete_text))
+                Spacer(Modifier.height(4.dp))
+                if (allowTrash) {
+                    TextButton(
+                        onClick = { onDismiss(); onTrash() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.delete_trash),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Start,
+                        )
+                    }
                 }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(
+                    onClick = { onDismiss(); onForever() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.delete_forever),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Start,
+                    )
+                }
             }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
@@ -576,7 +710,7 @@ private fun InputDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var value by remember { mutableStateOf(initial) }
+    var value by rememberSaveable(title, initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -598,17 +732,23 @@ private fun InputDialog(
 }
 
 @Composable
+private fun CenteredLoading() {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
 private fun CenteredMessage(text: String) {
     Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
 
-@Suppress("DEPRECATION") // Icons.AutoMirrored.Filled.InsertDriveFile tidak bisa di-resolve di build ini
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS -> Icons.Filled.Image
-    else -> Icons.Filled.InsertDriveFile
+    else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
 
 /** Membuka file dengan app lain lewat FileProvider. */

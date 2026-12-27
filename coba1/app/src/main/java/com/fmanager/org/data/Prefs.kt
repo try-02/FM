@@ -14,8 +14,9 @@ class Prefs(context: Context) {
         .getSharedPreferences("fmanager_prefs", Context.MODE_PRIVATE)
 
     private val _theme = MutableStateFlow(
-        runCatching { ThemeMode.valueOf(sp.getString(K_THEME, ThemeMode.SYSTEM.name)!!) }
-            .getOrDefault(ThemeMode.SYSTEM)
+        runCatching {
+            ThemeMode.valueOf(sp.getString(K_THEME, null) ?: ThemeMode.SYSTEM.name)
+        }.getOrDefault(ThemeMode.SYSTEM)
     )
     val theme: StateFlow<ThemeMode> = _theme.asStateFlow()
 

@@ -2,6 +2,7 @@ package com.fmanager.org.ui.browser
 
 import android.os.SystemClock
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fmanager.org.R
@@ -12,12 +13,12 @@ import com.fmanager.org.data.Prefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,9 +30,9 @@ import java.nio.file.LinkOption
 import java.util.Locale
 
 /** Pesan singkat untuk snackbar. Teks diambil dari resource agar ikut bahasa perangkat. */
-enum class Msg(@param:StringRes val textRes: Int) {
-    TRASHED(R.string.snack_trashed),
-    DELETED(R.string.snack_deleted),
+enum class Msg(val textRes: Int, val isPlural: Boolean = false) {
+    TRASHED(R.plurals.snack_trashed, isPlural = true),
+    DELETED(R.plurals.snack_deleted, isPlural = true),
     PASTED(R.string.snack_pasted),
     RENAMED(R.string.snack_renamed),
     FOLDER_CREATED(R.string.snack_folder_created),
@@ -62,9 +63,17 @@ data class BrowserUi(
     val dialogTarget: File? = null,
 )
 
-class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
+class BrowserViewModel(
+    private val prefs: Prefs,
+    private val savedStateHandle: SavedStateHandle,
+) : ViewModel() {
 
-    private val _ui = MutableStateFlow(BrowserUi())
+    private val initialDir: File = savedStateHandle.get<String>(KEY_CURRENT_PATH)
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { File(it) }
+        ?: FileRepository.storageRoot
+
+    private val _ui = MutableStateFlow(BrowserUi(current = initialDir))
     val ui: StateFlow<BrowserUi> = _ui.asStateFlow()
 
     // Dipisah dari BrowserUi agar pembaruan progres tidak merekomposisi seluruh BrowserScreen.
@@ -74,8 +83,9 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
     private val _opActive = MutableStateFlow(false)
     val opActive: StateFlow<Boolean> = _opActive.asStateFlow()
 
-    private val _snack = MutableSharedFlow<Snack>(extraBufferCapacity = 8)
-    val snack: SharedFlow<Snack> = _snack.asSharedFlow()
+    // Channel menyimpan pesan jika BrowserScreen sementara tidak aktif (mis. sedang di Settings).
+    private val _snack = Channel<Snack>(capacity = Channel.BUFFERED)
+    val snack: Flow<Snack> = _snack.receiveAsFlow()
 
     private var loadJob: Job? = null
     private var opJob: Job? = null
@@ -100,6 +110,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
 
     fun load(dir: File = _ui.value.current) {
         loadJob?.cancel()
+        savedStateHandle[KEY_CURRENT_PATH] = dir.absolutePath
         _ui.update { s ->
             s.copy(
                 current = dir,
@@ -159,6 +170,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
         if (isBusy()) return
         val cb = _ui.value.clipboard ?: return
         val dstDir = _ui.value.current
+        var processed = 0
         runOp(
             title = if (cb.move) R.string.op_moving else R.string.op_copying,
             sources = cb.files,
@@ -183,9 +195,14 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                     if (cb.move && src.parentFile?.absolutePath == dstDir.absolutePath) continue
                     val dst = FileOps.uniqueTarget(dstDir, src.name)
                     if (cb.move) FileOps.move(src, dst, report) else FileOps.copyTree(src, dst, report)
+                    processed++
                 }
             },
-            onDone = { _snack.tryEmit(Snack(Msg.PASTED)) },
+            onDone = {
+                if (processed > 0) {
+                    _snack.trySend(Snack(Msg.PASTED))
+                }
+            },
         )
     }
 
@@ -195,6 +212,12 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
         if (isBusy()) return
         val files = selectedFiles()
         if (files.isEmpty()) return
+        val trashPath = FileRepository.trashDir.toPath().toAbsolutePath().normalize()
+        if (!permanent && files.any { it.toPath().toAbsolutePath().normalize().startsWith(trashPath) }) {
+            setDialog(DialogType.NONE)
+            _snack.trySend(Snack(Msg.FAILED))
+            return
+        }
         setDialog(DialogType.NONE)
         clearSelection()
         if (permanent) {
@@ -206,7 +229,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                         FileOps.deleteTree(f, report)
                     }
                 },
-                onDone = { _snack.tryEmit(Snack(Msg.DELETED, files.size)) },
+                onDone = { _snack.trySend(Snack(Msg.DELETED, files.size)) },
             )
         } else {
             val trash = FileRepository.trashDir
@@ -219,20 +242,29 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                         throw IOException("Cannot create trash directory")
                     }
                     for (f in files) {
-                        val dst = FileOps.uniqueTarget(trash, "${System.currentTimeMillis()}_${f.name}")
+                        val dst = FileOps.uniqueTarget(trash, buildTrashName(f.name))
                         FileOps.move(f, dst, report)
                         moved += f to dst
                     }
                 },
                 onDone = {
                     val pairs = moved.toList()
-                    _snack.tryEmit(Snack(Msg.TRASHED, pairs.size, undo = { restoreFromTrash(pairs) }))
+                    _snack.trySend(Snack(Msg.TRASHED, pairs.size, undo = { restoreFromTrash(pairs) }))
+                },
+                onCanceled = {
+                    if (moved.isNotEmpty()) {
+                        val pairs = moved.toList()
+                        _snack.trySend(Snack(Msg.TRASHED, pairs.size, undo = { restoreFromTrash(pairs) }))
+                    } else {
+                        _snack.trySend(Snack(Msg.CANCELED))
+                    }
                 },
             )
         }
     }
 
     private fun restoreFromTrash(pairs: List<Pair<File, File>>) {
+        var restored = 0
         runOp(
             title = R.string.op_moving,
             sources = pairs.map { it.second },
@@ -244,9 +276,14 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                         throw IOException("Cannot recreate parent directory: $parent")
                     }
                     FileOps.move(trashed, FileOps.uniqueTarget(parent, original.name), report)
+                    restored++
                 }
             },
-            onDone = { _snack.tryEmit(Snack(Msg.PASTED)) },
+            onDone = {
+                if (restored > 0) {
+                    _snack.trySend(Snack(Msg.PASTED))
+                }
+            },
         )
     }
 
@@ -259,7 +296,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
         val parent = target.parentFile ?: return
         if (name.isEmpty() || name == target.name) return
         if (!isValidEntryName(name)) {
-            _snack.tryEmit(Snack(Msg.INVALID_NAME))
+            _snack.trySend(Snack(Msg.INVALID_NAME))
             return
         }
         val dir = _ui.value.current
@@ -283,7 +320,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                     }
                     if (target.renameTo(dst)) Msg.RENAMED else Msg.FAILED
                 }
-                _snack.tryEmit(Snack(outcome))
+                _snack.trySend(Snack(outcome))
                 if (outcome == Msg.RENAMED && _ui.value.current == dir) {
                     clearSelection()
                     load(dir)
@@ -291,9 +328,9 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
-                _snack.tryEmit(Snack(Msg.FAILED))
+                _snack.trySend(Snack(Msg.FAILED))
             } catch (_: SecurityException) {
-                _snack.tryEmit(Snack(Msg.FAILED))
+                _snack.trySend(Snack(Msg.FAILED))
             }
         }
     }
@@ -304,7 +341,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
         val folderName = name.trim()
         if (folderName.isEmpty()) return
         if (!isValidEntryName(folderName)) {
-            _snack.tryEmit(Snack(Msg.INVALID_NAME))
+            _snack.trySend(Snack(Msg.INVALID_NAME))
             return
         }
         val dir = _ui.value.current
@@ -319,16 +356,16 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                         Msg.NAME_EXISTS
                     }
                 }
-                _snack.tryEmit(Snack(outcome))
+                _snack.trySend(Snack(outcome))
                 if (outcome == Msg.FOLDER_CREATED && _ui.value.current == dir) {
                     load(dir)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
-                _snack.tryEmit(Snack(Msg.FAILED))
+                _snack.trySend(Snack(Msg.FAILED))
             } catch (_: SecurityException) {
-                _snack.tryEmit(Snack(Msg.FAILED))
+                _snack.trySend(Snack(Msg.FAILED))
             }
         }
     }
@@ -344,7 +381,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
 
     private fun isBusy(): Boolean {
         if (opJob?.isActive == true) {
-            _snack.tryEmit(Snack(Msg.BUSY))
+            _snack.trySend(Snack(Msg.BUSY))
             return true
         }
         return false
@@ -358,6 +395,47 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
             '\u0000' !in name
 
     /**
+     * Membuat nama file di Sampah dengan batas 240 byte UTF-8 (menyisakan ruang suffix konflik
+     * sebelum batas 255 byte filesystem) sambil mempertahankan ekstensi jika memungkinkan.
+     */
+    private fun buildTrashName(originalName: String): String {
+        val prefix = "${System.currentTimeMillis()}_"
+        val maxBytes = 240
+        val candidate = prefix + originalName
+        if (candidate.toByteArray(Charsets.UTF_8).size <= maxBytes) return candidate
+
+        val prefixBytes = prefix.toByteArray(Charsets.UTF_8).size
+        val dot = originalName.lastIndexOf('.').takeIf { it > 0 } ?: originalName.length
+        val base = originalName.substring(0, dot)
+        val ext = originalName.substring(dot)
+        val extBytes = ext.toByteArray(Charsets.UTF_8).size
+        val allowedBaseBytes = maxBytes - prefixBytes - extBytes
+        return if (allowedBaseBytes >= 16) {
+            prefix + truncateUtf8(base, allowedBaseBytes) + ext
+        } else {
+            prefix + truncateUtf8(originalName, (maxBytes - prefixBytes).coerceAtLeast(1))
+        }
+    }
+
+    /** Memotong string per code point agar tidak membelah pasangan surrogate emoji/karakter UTF-8. */
+    private fun truncateUtf8(text: String, maxBytes: Int): String {
+        if (maxBytes <= 0) return ""
+        val sb = StringBuilder()
+        var bytes = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val chCount = Character.charCount(cp)
+            val cpBytes = text.substring(i, i + chCount).toByteArray(Charsets.UTF_8).size
+            if (bytes + cpBytes > maxBytes) break
+            sb.appendCodePoint(cp)
+            bytes += cpBytes
+            i += chCount
+        }
+        return sb.toString()
+    }
+
+    /**
      * Menjalankan pekerjaan file di thread IO dengan progres yang dibatasi (maks. 10 kali per detik)
      * agar UI tidak dibanjiri pembaruan saat menyalin file besar.
      */
@@ -368,6 +446,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
         onAccepted: (() -> Unit)? = null,
         work: suspend ((Long) -> Unit) -> Unit,
         onDone: () -> Unit,
+        onCanceled: (() -> Unit)? = null,
     ) {
         if (isBusy()) return
         opJob = viewModelScope.launch {
@@ -376,7 +455,7 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                 if (validate != null) {
                     val errorMsg = withContext(Dispatchers.IO) { validate() }
                     if (errorMsg != null) {
-                        _snack.tryEmit(Snack(errorMsg))
+                        _snack.trySend(Snack(errorMsg))
                         return@launch
                     }
                 }
@@ -400,10 +479,14 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                 }
                 onDone()
             } catch (e: CancellationException) {
-                _snack.tryEmit(Snack(Msg.CANCELED))
+                if (onCanceled != null) {
+                    onCanceled()
+                } else {
+                    _snack.trySend(Snack(Msg.CANCELED))
+                }
                 throw e
             } catch (e: Exception) {
-                _snack.tryEmit(Snack(Msg.FAILED))
+                _snack.trySend(Snack(Msg.FAILED))
             } finally {
                 _op.value = null
                 _opActive.value = false
@@ -412,5 +495,9 @@ class BrowserViewModel(private val prefs: Prefs) : ViewModel() {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val KEY_CURRENT_PATH = "current_path"
     }
 }
