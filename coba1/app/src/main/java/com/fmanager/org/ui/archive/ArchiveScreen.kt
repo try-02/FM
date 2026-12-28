@@ -350,10 +350,11 @@ fun ArchiveScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    if (!ui.errorDetail.isNullOrBlank()) {
+                    val errorDetail = ui.errorDetail
+                    if (!errorDetail.isNullOrBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = ui.errorDetail,
+                            text = errorDetail,
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
