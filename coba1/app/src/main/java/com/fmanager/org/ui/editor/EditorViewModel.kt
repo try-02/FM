@@ -203,13 +203,14 @@ class EditorViewModel(
                     val snap = entry.snap
                     val file = entry.file
                     val name = file.name.ifEmpty { snap.path }
-                    val hasDraft = entry.draftText != null
+                    val draftText = entry.draftText
+                    val hasDraft = draftText != null
                     val readOnly = snap.readOnly || entry.probe.isBinary || entry.paged
                     val tabId = UUID.randomUUID().toString()
-                    if (hasDraft) {
-                        buffers[tabId] = entry.draftText!!
+                    if (draftText != null) {
+                        buffers[tabId] = draftText
                         if (snap.draftId != null) {
-                            lastPersistedDraftText[tabId] = entry.draftText
+                            lastPersistedDraftText[tabId] = draftText
                         }
                     }
                     EditorTab(

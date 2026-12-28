@@ -16,6 +16,9 @@ android {
             minorApiLevel = 1
         }
     }
+    androidResources {
+        localeFilters += listOf("in", "en")
+    }
 
     defaultConfig {
         applicationId = "com.fmanager.org"
@@ -23,7 +26,6 @@ android {
         targetSdk = 36 // minimum Google Play untuk submit baru (31 Agustus 2026)
         versionCode = buildNumber
         versionName = "0.1.0-$buildNumber"
-        resConfigs("in", "en")
     }
 
     signingConfigs {
