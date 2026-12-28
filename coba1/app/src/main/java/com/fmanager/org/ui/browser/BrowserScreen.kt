@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -129,6 +130,7 @@ fun BrowserScreen(
     openEditorTabCount: Int,
     onOpenEditor: () -> Unit,
     onOpenFileInEditor: (File) -> Unit,
+    onOpenFileInHex: (File) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -361,6 +363,12 @@ fun BrowserScreen(
                                     selectedSingleFileItem?.let { item ->
                                         vm.clearSelection()
                                         onOpenFileInEditor(item.file)
+                                    }
+                                },
+                                onOpenHex = {
+                                    selectedSingleFileItem?.let { item ->
+                                        vm.clearSelection()
+                                        onOpenFileInHex(item.file)
                                     }
                                 },
                                 onOpenWithOther = {
@@ -671,6 +679,7 @@ private fun SelectionBar(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onEditAsText: () -> Unit,
+    onOpenHex: () -> Unit,
     onOpenWithOther: () -> Unit,
     contentInsets: WindowInsets,
 ) {
@@ -712,6 +721,14 @@ private fun SelectionBar(
                             onClick = {
                                 moreExpanded = false
                                 onEditAsText()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_open_hex)) },
+                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) },
+                            onClick = {
+                                moreExpanded = false
+                                onOpenHex()
                             },
                         )
                         DropdownMenuItem(

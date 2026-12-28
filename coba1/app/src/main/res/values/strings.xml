@@ -29,6 +29,7 @@
     <string name="action_new_folder">New folder</string>
     <string name="action_more">More</string>
     <string name="action_edit_as_text">Edit as text</string>
+    <string name="action_open_hex">Open in Hex Viewer</string>
     <string name="action_open_with">Open with another app</string>
     <plurals name="clip_copy">
         <item quantity="one">%d item ready to copy</item>
@@ -153,6 +154,46 @@
     </plurals>
     <string name="exit_save_session">Save session &amp; close</string>
     <string name="exit_without_saving">Close without saving</string>
+
+    <!-- Hex Viewer -->
+    <string name="hex_title">Hex Viewer</string>
+    <string name="hex_subtitle_info">%1$s • %2$d B/row • %3$dsp</string>
+    <string name="hex_empty">File is empty (0 B)</string>
+    <string name="hex_read_error">Cannot read file</string>
+    <string name="hex_file_changed">File size changed while open</string>
+    <string name="hex_retry">Retry</string>
+    <string name="hex_goto_offset">Go to offset</string>
+    <string name="hex_goto_hint">Offset (e.g. 1A4F or 0x1A4F)</string>
+    <string name="hex_goto_hint_dec">Decimal offset</string>
+    <string name="hex_goto_range">Valid range: 0x0 – 0x%s</string>
+    <string name="hex_offset_invalid">Invalid offset format</string>
+    <string name="hex_offset_out_of_range">Offset is outside file bounds (max 0x%s)</string>
+    <string name="hex_mode_hex">Hex</string>
+    <string name="hex_mode_dec">Dec</string>
+    <string name="hex_search">Search bytes</string>
+    <string name="hex_search_hex_hint">Hex bytes (e.g. 7F 45 4C 46)</string>
+    <string name="hex_search_ascii_hint">ASCII / UTF-8 text</string>
+    <string name="hex_search_mode_hex">Hex</string>
+    <string name="hex_search_mode_text">Text</string>
+    <string name="hex_search_find">Find</string>
+    <string name="hex_search_next">Find next</string>
+    <string name="hex_search_invalid_hex">Enter valid even hex bytes</string>
+    <string name="hex_search_not_found">Pattern not found</string>
+    <string name="hex_search_found_at">Found at 0x%s</string>
+    <string name="hex_search_progress">Scanning %d%%</string>
+    <string name="hex_options">View options</string>
+    <string name="hex_cols_auto">Bytes/row: Auto (%d)</string>
+    <string name="hex_cols_8">Bytes/row: 8</string>
+    <string name="hex_cols_16">Bytes/row: 16</string>
+    <string name="hex_font_size">Font size (%dsp)</string>
+    <string name="hex_prev_byte">Previous byte</string>
+    <string name="hex_next_byte">Next byte</string>
+    <string name="hex_copy_value">Copied</string>
+    <string name="hex_endian_le">LE</string>
+    <string name="hex_endian_be">BE</string>
+    <string name="hex_close_inspector">Close inspector</string>
+    <string name="hex_inspect_offset">Offset 0x%1$s (%2$d)</string>
+    <string name="hex_missing_value">—</string>
 
     <!-- Settings -->
     <string name="settings_theme">Theme</string>

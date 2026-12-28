@@ -57,6 +57,8 @@ import com.fmanager.org.ui.diag.LogViewerDialog
 import com.fmanager.org.ui.editor.EditorPrompt
 import com.fmanager.org.ui.editor.EditorScreen
 import com.fmanager.org.ui.editor.EditorViewModel
+import com.fmanager.org.ui.hex.HexScreen
+import com.fmanager.org.ui.hex.HexViewModel
 import com.fmanager.org.ui.permission.PermissionGate
 import com.fmanager.org.ui.settings.SettingsScreen
 import com.fmanager.org.ui.theme.FileManagerTheme
@@ -100,7 +102,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { BROWSER, EDITOR, SETTINGS }
+private enum class Screen { BROWSER, EDITOR, HEX, SETTINGS }
 
 @Composable
 private fun AppRoot(container: AppContainer) {
@@ -130,6 +132,11 @@ private fun AppRoot(container: AppContainer) {
         val editorVm: EditorViewModel = viewModel(
             factory = viewModelFactory {
                 initializer { EditorViewModel(container.sessionStore) }
+            },
+        )
+        val hexVm: HexViewModel = viewModel(
+            factory = viewModelFactory {
+                initializer { HexViewModel(prefs, createSavedStateHandle()) }
             },
         )
         val editorUi by editorVm.ui.collectAsStateWithLifecycle()
@@ -166,12 +173,20 @@ private fun AppRoot(container: AppContainer) {
                 onOpenFileInEditor = { file ->
                     editorVm.openFile(file) { screen = Screen.EDITOR }
                 },
+                onOpenFileInHex = { file ->
+                    hexVm.openFile(file)
+                    screen = Screen.HEX
+                },
                 onOpenSettings = { screen = Screen.SETTINGS },
             )
             Screen.EDITOR -> EditorScreen(
                 vm = editorVm,
                 snackbarHostState = editorSnackbar,
                 onBackToBrowser = { screen = Screen.BROWSER },
+            )
+            Screen.HEX -> HexScreen(
+                vm = hexVm,
+                onBack = { screen = Screen.BROWSER },
             )
             Screen.SETTINGS -> SettingsScreen(
                 prefs = prefs,
@@ -184,6 +199,11 @@ private fun AppRoot(container: AppContainer) {
                 prompt = prompt,
                 onOpenBinaryReadOnly = { file, forcePaged ->
                     editorVm.openBinaryReadOnly(file, forcePaged) { screen = Screen.EDITOR }
+                },
+                onOpenInHex = { file ->
+                    editorVm.dismissPrompt()
+                    hexVm.openFile(file)
+                    screen = Screen.HEX
                 },
                 onCloseTabSave = editorVm::confirmCloseTabSave,
                 onCloseTabDiscard = editorVm::confirmCloseTabDiscard,
@@ -219,6 +239,7 @@ private fun AppRoot(container: AppContainer) {
 private fun EditorPromptDialog(
     prompt: EditorPrompt,
     onOpenBinaryReadOnly: (java.io.File, Boolean) -> Unit,
+    onOpenInHex: (java.io.File) -> Unit,
     onCloseTabSave: (String) -> Unit,
     onCloseTabDiscard: (String) -> Unit,
     onExitSaveAndClose: () -> Unit,
@@ -245,6 +266,16 @@ private fun EditorPromptDialog(
                             ),
                         )
                         Spacer(Modifier.height(4.dp))
+                        TextButton(
+                            onClick = { onOpenInHex(prompt.file) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_open_hex),
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Start,
+                            )
+                        }
                         if (allowFull) {
                             TextButton(
                                 onClick = { onOpenBinaryReadOnly(prompt.file, false) },

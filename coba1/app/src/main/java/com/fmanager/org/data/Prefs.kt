@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+enum class HexBytesMode { AUTO, EIGHT, SIXTEEN }
+
 /** Pengaturan app. Menyimpan ApplicationContext saja, bukan Activity. */
 class Prefs(context: Context) {
     private val sp = context.applicationContext
@@ -29,6 +31,18 @@ class Prefs(context: Context) {
     private val _hidden = MutableStateFlow(sp.getBoolean(K_HIDDEN, false))
     val showHidden: StateFlow<Boolean> = _hidden.asStateFlow()
 
+    private val _hexFontSp = MutableStateFlow(
+        sanitizeHexFont(sp.getFloat(K_HEX_FONT_SP, DEFAULT_HEX_FONT_SP))
+    )
+    val hexFontSp: StateFlow<Float> = _hexFontSp.asStateFlow()
+
+    private val _hexBytesMode = MutableStateFlow(
+        runCatching {
+            HexBytesMode.valueOf(sp.getString(K_HEX_BYTES_MODE, null) ?: HexBytesMode.AUTO.name)
+        }.getOrDefault(HexBytesMode.AUTO)
+    )
+    val hexBytesMode: StateFlow<HexBytesMode> = _hexBytesMode.asStateFlow()
+
     fun setTheme(mode: ThemeMode) {
         _theme.value = mode
         sp.edit { putString(K_THEME, mode.name) }
@@ -49,10 +63,30 @@ class Prefs(context: Context) {
         sp.edit { putBoolean(K_HIDDEN, on) }
     }
 
-    private companion object {
-        const val K_THEME = "theme"
-        const val K_DYNAMIC = "dynamic_color"
-        const val K_AMOLED = "amoled"
-        const val K_HIDDEN = "show_hidden"
+    fun setHexFontSp(spValue: Float) {
+        val clean = sanitizeHexFont(spValue)
+        _hexFontSp.value = clean
+        sp.edit { putFloat(K_HEX_FONT_SP, clean) }
+    }
+
+    fun setHexBytesMode(mode: HexBytesMode) {
+        _hexBytesMode.value = mode
+        sp.edit { putString(K_HEX_BYTES_MODE, mode.name) }
+    }
+
+    private fun sanitizeHexFont(value: Float): Float =
+        if (value.isFinite()) value.coerceIn(MIN_HEX_FONT_SP, MAX_HEX_FONT_SP)
+        else DEFAULT_HEX_FONT_SP
+
+    companion object {
+        const val MIN_HEX_FONT_SP = 10f
+        const val MAX_HEX_FONT_SP = 18f
+        const val DEFAULT_HEX_FONT_SP = 12f
+        private const val K_THEME = "theme"
+        private const val K_DYNAMIC = "dynamic_color"
+        private const val K_AMOLED = "amoled"
+        private const val K_HIDDEN = "show_hidden"
+        private const val K_HEX_FONT_SP = "hex_font_sp"
+        private const val K_HEX_BYTES_MODE = "hex_bytes_mode"
     }
 }
