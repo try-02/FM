@@ -185,6 +185,46 @@
     <string name="exit_save_session">Simpan sesi lalu tutup</string>
     <string name="exit_without_saving">Tutup tanpa menyimpan</string>
 
+    <!-- Hex Viewer -->
+    <string name="hex_title">Hex Viewer</string>
+    <string name="hex_subtitle_info">%1$s • %2$d B/baris • %3$dsp</string>
+    <string name="hex_empty">File kosong (0 B)</string>
+    <string name="hex_read_error">File tidak bisa dibaca</string>
+    <string name="hex_file_changed">Ukuran file berubah saat sedang dibuka</string>
+    <string name="hex_retry">Coba lagi</string>
+    <string name="hex_goto_offset">Loncat ke offset</string>
+    <string name="hex_goto_hint">Offset (mis. 1A4F atau 0x1A4F)</string>
+    <string name="hex_goto_hint_dec">Offset desimal</string>
+    <string name="hex_goto_range">Rentang valid: 0x0 – 0x%s</string>
+    <string name="hex_offset_invalid">Format offset tidak valid</string>
+    <string name="hex_offset_out_of_range">Offset di luar batas file (maks 0x%s)</string>
+    <string name="hex_mode_hex">Hex</string>
+    <string name="hex_mode_dec">Des</string>
+    <string name="hex_search">Cari byte</string>
+    <string name="hex_search_hex_hint">Byte hex (mis. 7F 45 4C 46)</string>
+    <string name="hex_search_ascii_hint">Teks ASCII / UTF-8</string>
+    <string name="hex_search_mode_hex">Hex</string>
+    <string name="hex_search_mode_text">Teks</string>
+    <string name="hex_search_find">Cari</string>
+    <string name="hex_search_next">Cari berikutnya</string>
+    <string name="hex_search_invalid_hex">Masukkan byte hex berjumlah genap</string>
+    <string name="hex_search_not_found">Pola tidak ditemukan</string>
+    <string name="hex_search_found_at">Ditemukan di 0x%s</string>
+    <string name="hex_search_progress">Memindai %d%%</string>
+    <string name="hex_options">Opsi tampilan</string>
+    <string name="hex_cols_auto">Byte/baris: Otomatis (%d)</string>
+    <string name="hex_cols_8">Byte/baris: 8</string>
+    <string name="hex_cols_16">Byte/baris: 16</string>
+    <string name="hex_font_size">Ukuran font (%dsp)</string>
+    <string name="hex_prev_byte">Byte sebelumnya</string>
+    <string name="hex_next_byte">Byte berikutnya</string>
+    <string name="hex_copy_value">Disalin</string>
+    <string name="hex_endian_le">LE</string>
+    <string name="hex_endian_be">BE</string>
+    <string name="hex_close_inspector">Tutup inspektor</string>
+    <string name="hex_inspect_offset">Offset 0x%1$s (%2$d)</string>
+    <string name="hex_missing_value">—</string>
+
     <!-- Archive -->
     <string name="archive_title">Arsip</string>
     <string name="archive_root">Arsip</string>
