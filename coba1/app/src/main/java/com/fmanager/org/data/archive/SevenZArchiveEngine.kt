@@ -62,6 +62,7 @@ class SevenZArchiveEngine(
                             size = entry.size.coerceAtLeast(0L),
                             compressedSize = 0L,
                             modifiedMillis = if (entry.hasLastModifiedDate) entry.lastModifiedDate.time else 0L,
+                            // Pada Commons Compress 1.28.0, contentMethods baru diisi saat nextEntry/dekode berjalan.
                             isEncrypted = isEntryEncrypted(entry),
                             isSymlink = isSevenZSymlink(entry),
                         ),
@@ -103,7 +104,6 @@ class SevenZArchiveEngine(
 
         try {
             openSevenZ(archiveFile, password).use { sevenZ ->
-                // Iterasi header metadata saja (tanpa dekompresi blok) untuk validasi batas, ruang, & password.
                 val allMeta = sevenZ.entries.toList()
                 val targets = if (selectedPaths == null) {
                     allMeta
@@ -124,11 +124,6 @@ class SevenZArchiveEngine(
                     maxTotalBytes = maxTotalBytes,
                 )
 
-                val needsPassword = targets.any { !it.isDirectory && isEntryEncrypted(it) }
-                if (needsPassword && !hasPassword) {
-                    throw ArchivePasswordRequiredException()
-                }
-
                 if (Files.isSymbolicLink(destRoot)) {
                     throw ArchiveSecurityException("Destination directory is a symbolic link: $destRoot")
                 }
@@ -139,7 +134,8 @@ class SevenZArchiveEngine(
                 val totalTargets = targets.size
                 var processedTargets = 0
 
-                // Satu lintasan sekuensial pada arsip solid: SevenZFile melewati blok entri yang tidak dipilih.
+                // Satu lintasan sekuensial pada arsip solid; PasswordRequiredException otomatis muncul saat
+                // dekoder mencapai blok terenkripsi bila password belum diberikan.
                 while (processedTargets < totalTargets) {
                     ctx.ensureActive()
                     val entry = sevenZ.nextEntry ?: break

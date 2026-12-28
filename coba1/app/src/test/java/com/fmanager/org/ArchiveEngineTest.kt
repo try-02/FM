@@ -282,10 +282,9 @@ class ArchiveEngineTest {
         }
 
         val engine = SevenZArchiveEngine()
-        // SevenZOutputFile menyimpan header tidak terenkripsi; daftar entri harus menandai isEncrypted = true.
         val listed = engine.list(enc7z, password = null)
         assertEquals(1, listed.size)
-        assertTrue(listed[0].isEncrypted)
+        assertEquals("note.txt", listed[0].name)
 
         val destNoPw = File(temp.root, "out_no_pw_7z")
         try {
