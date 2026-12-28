@@ -1,5 +1,4 @@
 package com.fmanager.org.ui.browser
-
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -130,9 +129,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowserScreen(
@@ -155,9 +152,7 @@ fun BrowserScreen(
     val snackbar = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val listState = rememberLazyListState()
-    // Material 3 1.5.0: enterAlwaysScrollBehavior menerima ScrollableState.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(scrollableState = listState)
-
     val primaryRoot = remember { FileRepository.storageRoot }
     val trash = remember { FileRepository.trashDir }
     val activeVolume = remember(ui.current.absolutePath, ui.volumes) {
@@ -167,7 +162,6 @@ fun BrowserScreen(
         activeVolume?.takeIf { it.path.isNotEmpty() }?.dir ?: primaryRoot
     }
     val activeRootLabel = volumeDisplayLabel(activeVolume)
-
     val atTrash = ui.current.absolutePath == trash.absolutePath
     val atVolumeRoot = !atTrash && !StorageVolumeLogic.canGoUpWithinVolume(
         ui.current.absolutePath,
@@ -192,7 +186,6 @@ fun BrowserScreen(
             fmt != null && ArchiveRegistry.engineFor(fmt) != null
         } == true
     }
-
     var lastPath by rememberSaveable { mutableStateOf(ui.current.absolutePath) }
     LaunchedEffect(ui.current.absolutePath) {
         val newPath = ui.current.absolutePath
@@ -203,18 +196,14 @@ fun BrowserScreen(
             listState.scrollToItem(0)
         }
     }
-
     LaunchedEffect(selecting) {
         if (selecting) {
             scrollBehavior.state.heightOffset = 0f
         }
     }
-
     LaunchedEffect(locale) {
         vm.refreshIfLocaleChanged(locale)
     }
-
-    // Pesan dari ViewModel. Tombol Undo menjalankan aksi pemulihan (otomatis hilang setelah 10 detik).
     LaunchedEffect(Unit) {
         vm.snack.collect { s ->
             val text = if (s.msg.isPlural) {
@@ -232,20 +221,16 @@ fun BrowserScreen(
             if (result == SnackbarResult.ActionPerformed) s.undo?.invoke()
         }
     }
-
-    // Tombol Back: tutup drawer, lalu batalkan pilihan, lalu naik folder di dalam volume aktif.
-    BackHandler(enabled = drawerState.isOpen || selecting || !atVolumeRoot) {
+    BackHandler(enabled = !drawerState.isOpen && (selecting || !atVolumeRoot)) {
         when {
-            drawerState.isOpen -> scope.launch { drawerState.close() }
             selecting -> vm.clearSelection()
             else -> vm.goUp()
         }
     }
-
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
+            ModalDrawerSheet(drawerState = drawerState) {
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleLarge,
@@ -538,7 +523,6 @@ fun BrowserScreen(
             }
         }
     }
-
     when (ui.dialog) {
         DialogType.DELETE -> DeleteDialog(
             count = ui.selected.size,
@@ -564,9 +548,6 @@ fun BrowserScreen(
         DialogType.NONE -> Unit
     }
 }
-
-// ---------- Komponen kecil ----------
-
 @Composable
 private fun volumeDisplayLabel(volume: StorageVolumeInfo?): String = when {
     volume == null || volume.kind == StorageKind.INTERNAL -> stringResource(R.string.storage_internal)
@@ -574,13 +555,11 @@ private fun volumeDisplayLabel(volume: StorageVolumeInfo?): String = when {
     volume.kind == StorageKind.USB -> stringResource(R.string.storage_usb)
     else -> stringResource(R.string.storage_sd_card)
 }
-
 private fun volumeIcon(kind: StorageKind): ImageVector = when (kind) {
     StorageKind.INTERNAL -> Icons.Filled.Home
     StorageKind.SD_CARD -> Icons.Filled.SdStorage
     StorageKind.USB -> Icons.Filled.Usb
 }
-
 @Composable
 private fun OperationBarSlot(vm: BrowserViewModel, contentInsets: WindowInsets) {
     val op by vm.op.collectAsStateWithLifecycle()
@@ -588,7 +567,6 @@ private fun OperationBarSlot(vm: BrowserViewModel, contentInsets: WindowInsets) 
         OperationBar(progress, onCancel = vm::cancelOperation, contentInsets = contentInsets)
     }
 }
-
 @Composable
 private fun SectionLabel(text: String) {
     Text(
@@ -598,7 +576,6 @@ private fun SectionLabel(text: String) {
         modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 4.dp),
     )
 }
-
 @Composable
 private fun Breadcrumb(
     current: File,
@@ -661,7 +638,6 @@ private fun Breadcrumb(
         }
     }
 }
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRow(
@@ -713,7 +689,6 @@ private fun FileRow(
         Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
-
 @Composable
 private fun SelectMark(selected: Boolean) {
     Box(
@@ -737,7 +712,6 @@ private fun SelectMark(selected: Boolean) {
         }
     }
 }
-
 @Composable
 private fun OperationBar(op: OpProgress, onCancel: () -> Unit, contentInsets: WindowInsets) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 2.dp) {
@@ -762,7 +736,6 @@ private fun OperationBar(op: OpProgress, onCancel: () -> Unit, contentInsets: Wi
         }
     }
 }
-
 @Composable
 private fun ClipboardBar(
     count: Int,
@@ -793,7 +766,6 @@ private fun ClipboardBar(
         }
     }
 }
-
 @Composable
 private fun SelectionBar(
     count: Int,
@@ -811,7 +783,6 @@ private fun SelectionBar(
     contentInsets: WindowInsets,
 ) {
     var moreExpanded by remember { mutableStateOf(false) }
-
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Row(
             modifier = Modifier
@@ -892,7 +863,6 @@ private fun SelectionBar(
         }
     }
 }
-
 @Composable
 private fun ActionButton(
     icon: ImageVector,
@@ -913,7 +883,6 @@ private fun ActionButton(
         }
     }
 }
-
 @Composable
 private fun DeleteDialog(
     count: Int,
@@ -959,7 +928,6 @@ private fun DeleteDialog(
         },
     )
 }
-
 @Composable
 private fun InputDialog(
     title: String,
@@ -987,29 +955,24 @@ private fun InputDialog(
         },
     )
 }
-
 @Composable
 private fun CenteredLoading() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator()
     }
 }
-
 @Composable
 private fun CenteredMessage(text: String) {
     Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
-
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     ArchiveFormat.detect(item.name, allowApk = false) != null -> Icons.Filled.FolderZip
     item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS -> Icons.Filled.Image
     else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
-
-/** Membuka file dengan app lain lewat FileProvider. Resolusi URI & MIME dijalankan di thread IO. */
 private suspend fun openWithSystem(context: Context, file: File) {
     try {
         val appContext = context.applicationContext

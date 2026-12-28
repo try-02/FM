@@ -284,7 +284,11 @@ fun SearchScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.search_scanning, ui.scannedCount),
+                                text = pluralStringResource(
+                                    R.plurals.search_scanning,
+                                    ui.scannedCount,
+                                    ui.scannedCount,
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                             )
                             if (ui.currentDirLabel.isNotEmpty()) {
@@ -321,8 +325,9 @@ fun SearchScreen(
                         )
                         if (ui.capped) {
                             Text(
-                                text = stringResource(
-                                    R.string.search_result_capped,
+                                text = pluralStringResource(
+                                    R.plurals.search_result_capped,
+                                    FileSearchRepository.MAX_RESULTS,
                                     FileSearchRepository.MAX_RESULTS,
                                 ),
                                 style = MaterialTheme.typography.labelSmall,

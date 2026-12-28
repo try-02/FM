@@ -103,12 +103,16 @@
     <string name="search_invalid_regex">Pola regex tidak valid</string>
     <string name="search_invalid_size">Nilai ukuran tidak valid</string>
     <string name="search_idle">Masukkan nama, isi teks, atau filter ukuran untuk mencari</string>
-    <string name="search_scanning">Memindai %d item…</string>
+    <plurals name="search_scanning">
+        <item quantity="other">Memindai %d item…</item>
+    </plurals>
     <string name="search_empty">Tidak ada hasil yang cocok</string>
     <plurals name="search_result_count">
         <item quantity="other">%d hasil</item>
     </plurals>
-    <string name="search_result_capped">Menampilkan %d hasil pertama (batas tercapai)</string>
+    <plurals name="search_result_capped">
+        <item quantity="other">Menampilkan %d hasil pertama (batas tercapai)</item>
+    </plurals>
     <string name="search_show_in_folder">Tampilkan di folder</string>
     <!-- Editor -->
     <string name="editor_empty">Belum ada file dibuka</string>

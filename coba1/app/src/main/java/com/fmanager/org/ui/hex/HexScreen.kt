@@ -846,17 +846,23 @@ private fun ByteInspectorPanel(
                         contentDescription = stringResource(R.string.hex_prev_byte),
                     )
                 }
-                Text(
-                    text = offsetTitle,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Box(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { onCopy("0x$offsetHex") }
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
-                )
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = offsetTitle,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 IconButton(onClick = onStepNext, enabled = canStepNext) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -928,6 +934,7 @@ private fun InspectorCell(
     val missing = stringResource(R.string.hex_missing_value)
     Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = value != missing) { onCopy(value) }
             .padding(horizontal = 6.dp, vertical = 4.dp),

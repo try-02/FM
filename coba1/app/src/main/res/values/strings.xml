@@ -109,13 +109,19 @@
     <string name="search_invalid_regex">Invalid regex pattern</string>
     <string name="search_invalid_size">Invalid size value</string>
     <string name="search_idle">Enter a name, content text, or size filter to search</string>
-    <string name="search_scanning">Scanning %d items…</string>
+    <plurals name="search_scanning">
+        <item quantity="one">Scanning %d item…</item>
+        <item quantity="other">Scanning %d items…</item>
+    </plurals>
     <string name="search_empty">No matching files found</string>
     <plurals name="search_result_count">
         <item quantity="one">%d result</item>
         <item quantity="other">%d results</item>
     </plurals>
-    <string name="search_result_capped">Showing first %d results (limit reached)</string>
+    <plurals name="search_result_capped">
+        <item quantity="one">Showing first %d result (limit reached)</item>
+        <item quantity="other">Showing first %d results (limit reached)</item>
+    </plurals>
     <string name="search_show_in_folder">Show in folder</string>
     <!-- Editor -->
     <string name="editor_empty">No file open</string>
