@@ -65,7 +65,7 @@ class HexViewModel(
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     val hexFontSp: StateFlow<Float> = prefs.hexFontSp
-    val bytesMode: StateFlow<HexBytesMode> = prefs.bytesMode
+    val bytesMode: StateFlow<HexBytesMode> = prefs.hexBytesMode
     private val _ui = MutableStateFlow(
         HexUi(
             littleEndian = savedStateHandle.get<Boolean>(KEY_LITTLE_ENDIAN) ?: true,
