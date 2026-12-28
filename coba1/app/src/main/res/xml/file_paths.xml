@@ -2,6 +2,8 @@
 <paths>
     <!-- Membagikan file penyimpanan eksternal ke app lain (misalnya viewer) -->
     <external-path name="storage_root" path="." />
+    <!-- Membagikan file dari SD card dan USB OTG (/storage/<UUID>/...) ke app lain -->
+    <root-path name="removable_storage" path="storage/" />
     <!-- Membagikan file pratinjau hasil ekstrak sementara dari dalam arsip -->
     <cache-path name="archive_preview" path="archive_preview/" />
 </paths>

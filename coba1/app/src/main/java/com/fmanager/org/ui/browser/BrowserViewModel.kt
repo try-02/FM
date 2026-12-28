@@ -10,6 +10,8 @@ import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileOps
 import com.fmanager.org.data.FileRepository
 import com.fmanager.org.data.Prefs
+import com.fmanager.org.data.StorageVolumeInfo
+import com.fmanager.org.data.StorageVolumeLogic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,8 @@ enum class Msg(val textRes: Int, val isPlural: Boolean = false) {
     NAME_EXISTS(R.string.snack_name_exists),
     INVALID_NAME(R.string.snack_invalid_name),
     BUSY(R.string.snack_busy),
+    STORAGE_REMOVED(R.string.storage_removed_fallback),
+    STORAGE_INACCESSIBLE(R.string.storage_inaccessible),
 }
 
 data class Snack(val msg: Msg, val count: Int = 0, val undo: (() -> Unit)? = null)
@@ -54,6 +58,7 @@ enum class DialogType { NONE, DELETE, RENAME, NEW_FOLDER }
 
 data class BrowserUi(
     val current: File = FileRepository.storageRoot,
+    val volumes: List<StorageVolumeInfo> = emptyList(),
     val items: List<FileItem> = emptyList(),
     val loading: Boolean = false,
     val readError: Boolean = false,
@@ -100,7 +105,35 @@ class BrowserViewModel(
         }
     }
 
-    // ---------- Navigasi ----------
+    // ---------- Volume & Navigasi ----------
+
+    fun onVolumesUpdated(volumes: List<StorageVolumeInfo>) {
+        _ui.update { it.copy(volumes = volumes) }
+        if (volumes.isEmpty()) return
+
+        val curPath = _ui.value.current.absolutePath
+        val trashPath = FileRepository.trashDir.absolutePath
+        val insidePrimary = StorageVolumeLogic.findActiveVolume(
+            curPath,
+            volumes.filter { it.isPrimary },
+        ) != null || curPath.startsWith(trashPath)
+
+        if (!insidePrimary) {
+            val active = StorageVolumeLogic.findActiveVolume(curPath, volumes)
+            if (active == null || !active.accessible) {
+                load(FileRepository.storageRoot)
+                _snack.trySend(Snack(Msg.STORAGE_REMOVED))
+            }
+        }
+    }
+
+    fun openVolume(volume: StorageVolumeInfo) {
+        if (!volume.accessible || volume.path.isEmpty()) {
+            _snack.trySend(Snack(Msg.STORAGE_INACCESSIBLE))
+            return
+        }
+        load(volume.dir)
+    }
 
     fun refreshIfLocaleChanged(locale: Locale) {
         if (lastLocale == locale) return
@@ -132,10 +165,15 @@ class BrowserViewModel(
         }
     }
 
-    /** Naik satu folder. Mengembalikan false jika sudah di akar. */
+    /** Naik satu folder di dalam volume aktif. Mengembalikan false jika sudah di akar volume. */
     fun goUp(): Boolean {
         val cur = _ui.value.current
-        if (cur.absolutePath == rootPath) return false
+        val activeRoot = StorageVolumeLogic.findActiveVolume(cur.absolutePath, _ui.value.volumes)?.path
+            ?.takeIf { it.isNotEmpty() }
+            ?: rootPath
+        if (!StorageVolumeLogic.canGoUpWithinVolume(cur.absolutePath, activeRoot)) {
+            return false
+        }
         cur.parentFile?.let { load(it) }
         return true
     }
@@ -394,10 +432,6 @@ class BrowserViewModel(
             '/' !in name &&
             '\u0000' !in name
 
-    /**
-     * Membuat nama file di Sampah dengan batas 240 byte UTF-8 (menyisakan ruang suffix konflik
-     * sebelum batas 255 byte filesystem) sambil mempertahankan ekstensi jika memungkinkan.
-     */
     private fun buildTrashName(originalName: String): String {
         val prefix = "${System.currentTimeMillis()}_"
         val maxBytes = 240
@@ -417,7 +451,6 @@ class BrowserViewModel(
         }
     }
 
-    /** Memotong string per code point agar tidak membelah pasangan surrogate emoji/karakter UTF-8. */
     private fun truncateUtf8(text: String, maxBytes: Int): String {
         if (maxBytes <= 0) return ""
         val sb = StringBuilder()
@@ -435,10 +468,6 @@ class BrowserViewModel(
         return sb.toString()
     }
 
-    /**
-     * Menjalankan pekerjaan file di thread IO dengan progres yang dibatasi (maks. 10 kali per detik)
-     * agar UI tidak dibanjiri pembaruan saat menyalin file besar.
-     */
     private fun runOp(
         @StringRes title: Int,
         sources: List<File>,

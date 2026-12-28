@@ -48,6 +48,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fmanager.org.data.AppContainer
+import com.fmanager.org.data.StorageVolumeRepository
 import com.fmanager.org.data.TextFileRepository
 import com.fmanager.org.data.ThemeMode
 import com.fmanager.org.diag.Diagnostics
@@ -117,6 +118,7 @@ private fun AppRoot(container: AppContainer) {
     val appContext = context.applicationContext
     val activity = remember(context) { context.findActivity() }
     val resources by rememberUpdatedState(LocalResources.current)
+    val locale = LocalLocale.current.platformLocale
     val scope = rememberCoroutineScope()
     var crashDismissed by rememberSaveable { mutableStateOf(false) }
     var pendingCrash by remember { mutableStateOf<String?>(null) }
@@ -129,6 +131,7 @@ private fun AppRoot(container: AppContainer) {
 
     // ViewModel dibuat setelah izin tersedia, agar pemuatan folder/sesi tidak gagal lebih dulu.
     PermissionGate {
+        val storageRepo = remember(appContext) { StorageVolumeRepository(appContext) }
         val browserVm: BrowserViewModel = viewModel(
             factory = viewModelFactory {
                 initializer { BrowserViewModel(prefs, createSavedStateHandle()) }
@@ -159,6 +162,13 @@ private fun AppRoot(container: AppContainer) {
                 }
             },
         )
+
+        LaunchedEffect(storageRepo, locale) {
+            storageRepo.observeVolumes(locale).collect { vols ->
+                browserVm.onVolumesUpdated(vols)
+            }
+        }
+
         val editorUi by editorVm.ui.collectAsStateWithLifecycle()
         val editorSnackbar = remember { SnackbarHostState() }
 
@@ -180,7 +190,7 @@ private fun AppRoot(container: AppContainer) {
             }
         }
 
-        // Aktif hanya saat berada di akar Browser dan ada tab editor terbuka.
+        // Aktif hanya saat berada di akar volume Browser dan ada tab editor terbuka.
         BackHandler(enabled = screen == Screen.BROWSER && editorUi.tabs.isNotEmpty()) {
             editorVm.requestExitApp { activity?.finish() }
         }

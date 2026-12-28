@@ -6,6 +6,11 @@
     <string name="drawer_storage">PENYIMPANAN</string>
     <string name="drawer_tools">ALAT</string>
     <string name="storage_internal">Penyimpanan internal</string>
+    <string name="storage_sd_card">Kartu SD</string>
+    <string name="storage_usb">USB OTG</string>
+    <string name="storage_space_free">%1$s kosong dari %2$s</string>
+    <string name="storage_inaccessible">Tidak dapat diakses langsung</string>
+    <string name="storage_removed_fallback">Penyimpanan dilepas. Kembali ke Penyimpanan internal.</string>
     <string name="search_title">Pencarian</string>
     <string name="editor_title">Editor</string>
     <string name="trash_title">Sampah</string>

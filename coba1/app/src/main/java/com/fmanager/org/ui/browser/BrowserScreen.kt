@@ -52,9 +52,11 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -116,6 +118,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileRepository
+import com.fmanager.org.data.StorageKind
+import com.fmanager.org.data.StorageVolumeInfo
+import com.fmanager.org.data.StorageVolumeLogic
 import com.fmanager.org.data.TextFileRepository
 import com.fmanager.org.data.archive.ArchiveFormat
 import com.fmanager.org.data.archive.ArchiveRegistry
@@ -151,10 +156,21 @@ fun BrowserScreen(
     // Material 3 1.5.0: enterAlwaysScrollBehavior menerima ScrollableState.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(scrollableState = listState)
 
-    val root = remember { FileRepository.storageRoot }
+    val primaryRoot = remember { FileRepository.storageRoot }
     val trash = remember { FileRepository.trashDir }
-    val atRoot = ui.current.absolutePath == root.absolutePath
+    val activeVolume = remember(ui.current.absolutePath, ui.volumes) {
+        StorageVolumeLogic.findActiveVolume(ui.current.absolutePath, ui.volumes)
+    }
+    val activeRoot = remember(activeVolume, primaryRoot) {
+        activeVolume?.takeIf { it.path.isNotEmpty() }?.dir ?: primaryRoot
+    }
+    val activeRootLabel = volumeDisplayLabel(activeVolume)
+
     val atTrash = ui.current.absolutePath == trash.absolutePath
+    val atVolumeRoot = !atTrash && !StorageVolumeLogic.canGoUpWithinVolume(
+        ui.current.absolutePath,
+        activeRoot.absolutePath,
+    )
     val insideTrash = remember(ui.current.absolutePath, trash.absolutePath) {
         ui.current.toPath().toAbsolutePath().normalize()
             .startsWith(trash.toPath().toAbsolutePath().normalize())
@@ -215,8 +231,8 @@ fun BrowserScreen(
         }
     }
 
-    // Tombol Back: tutup drawer, lalu batalkan pilihan, lalu naik folder.
-    BackHandler(enabled = drawerState.isOpen || selecting || !atRoot) {
+    // Tombol Back: tutup drawer, lalu batalkan pilihan, lalu naik folder di dalam volume aktif.
+    BackHandler(enabled = drawerState.isOpen || selecting || !atVolumeRoot) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
             selecting -> vm.clearSelection()
@@ -234,16 +250,59 @@ fun BrowserScreen(
                     modifier = Modifier.padding(horizontal = 28.dp, vertical = 20.dp),
                 )
                 SectionLabel(stringResource(R.string.drawer_storage))
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.storage_internal)) },
-                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                    selected = atRoot,
-                    onClick = {
-                        vm.load(root)
-                        scope.launch { drawerState.close() }
-                    },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-                )
+                if (ui.volumes.isEmpty()) {
+                    NavigationDrawerItem(
+                        label = { Text(stringResource(R.string.storage_internal)) },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                        selected = atVolumeRoot && !atTrash,
+                        onClick = {
+                            vm.load(primaryRoot)
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                    )
+                } else {
+                    ui.volumes.forEach { vol ->
+                        val volLabel = volumeDisplayLabel(vol)
+                        val volSub = when {
+                            !vol.accessible -> stringResource(R.string.storage_inaccessible)
+                            vol.totalText.isNotEmpty() ->
+                                stringResource(R.string.storage_space_free, vol.freeText, vol.totalText)
+                            else -> ""
+                        }
+                        NavigationDrawerItem(
+                            label = {
+                                Column {
+                                    Text(
+                                        text = volLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (volSub.isNotEmpty()) {
+                                        Text(
+                                            text = volSub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (!vol.accessible) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            },
+                            icon = { Icon(volumeIcon(vol.kind), contentDescription = null) },
+                            selected = !atTrash && activeVolume?.id == vol.id,
+                            onClick = {
+                                vm.openVolume(vol)
+                                scope.launch { drawerState.close() }
+                            },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
+                }
                 SectionLabel(stringResource(R.string.drawer_tools))
                 NavigationDrawerItem(
                     label = { Text(stringResource(R.string.search_title)) },
@@ -326,7 +385,7 @@ fun BrowserScreen(
                         title = {
                             Text(
                                 text = when {
-                                    atRoot -> stringResource(R.string.storage_internal)
+                                    atVolumeRoot -> activeRootLabel
                                     atTrash -> stringResource(R.string.trash_title)
                                     else -> ui.current.name
                                 },
@@ -427,7 +486,8 @@ fun BrowserScreen(
             Column(modifier = Modifier.padding(padding).fillMaxSize()) {
                 Breadcrumb(
                     current = ui.current,
-                    root = root,
+                    root = activeRoot,
+                    rootLabel = activeRootLabel,
                     onNavigate = { vm.load(it) },
                 )
                 if (ui.loading && ui.items.isNotEmpty()) {
@@ -500,6 +560,20 @@ fun BrowserScreen(
 // ---------- Komponen kecil ----------
 
 @Composable
+private fun volumeDisplayLabel(volume: StorageVolumeInfo?): String = when {
+    volume == null || volume.kind == StorageKind.INTERNAL -> stringResource(R.string.storage_internal)
+    volume.label.isNotBlank() -> volume.label
+    volume.kind == StorageKind.USB -> stringResource(R.string.storage_usb)
+    else -> stringResource(R.string.storage_sd_card)
+}
+
+private fun volumeIcon(kind: StorageKind): ImageVector = when (kind) {
+    StorageKind.INTERNAL -> Icons.Filled.Home
+    StorageKind.SD_CARD -> Icons.Filled.SdStorage
+    StorageKind.USB -> Icons.Filled.Usb
+}
+
+@Composable
 private fun OperationBarSlot(vm: BrowserViewModel, contentInsets: WindowInsets) {
     val op by vm.op.collectAsStateWithLifecycle()
     op?.let { progress ->
@@ -518,11 +592,19 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun Breadcrumb(current: File, root: File, onNavigate: (File) -> Unit) {
-    val rootLabel = stringResource(R.string.storage_internal)
+private fun Breadcrumb(
+    current: File,
+    root: File,
+    rootLabel: String,
+    onNavigate: (File) -> Unit,
+) {
     val segments = remember(current.absolutePath, root.absolutePath, rootLabel) {
-        val relative = current.absolutePath.removePrefix(root.absolutePath)
-            .split('/').filter { it.isNotEmpty() }
+        val relative = if (current.absolutePath.startsWith(root.absolutePath)) {
+            current.absolutePath.removePrefix(root.absolutePath)
+                .split('/').filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
         buildList(relative.size + 1) {
             add(root to rootLabel)
             var acc = root
