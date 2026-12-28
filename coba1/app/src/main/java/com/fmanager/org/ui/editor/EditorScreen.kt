@@ -1,5 +1,6 @@
 package com.fmanager.org.ui.editor
 
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -54,6 +57,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -66,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +78,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +89,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,7 +134,38 @@ fun EditorScreen(
     val ui by vm.ui.collectAsStateWithLifecycle()
     val activeTab = ui.activeTab
     val controller = remember { SoraEditorController() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val hideKeyboard = {
+        controller.hideKeyboard()
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        val imm = view.context.getSystemService(InputMethodManager::class.java)
+        view.windowToken?.let { token ->
+            imm?.hideSoftInputFromWindow(token, 0)
+        }
+    }
+
+    val exitEditor = {
+        controller.flush()
+        hideKeyboard()
+        onBackToBrowser()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            controller.hideKeyboard()
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            val imm = view.context.getSystemService(InputMethodManager::class.java)
+            view.windowToken?.let { token ->
+                imm?.hideSoftInputFromWindow(token, 0)
+            }
+        }
+    }
 
     LaunchedEffect(activeTab?.id) {
         vm.ensureActiveTabLoaded()
@@ -135,11 +175,11 @@ fun EditorScreen(
         vm.exitImmersive()
     }
     BackHandler(enabled = !ui.immersive && ui.search.open) {
+        hideKeyboard()
         vm.closeSearch()
     }
     BackHandler(enabled = !ui.immersive && !ui.search.open) {
-        controller.flush()
-        onBackToBrowser()
+        exitEditor()
     }
 
     Scaffold(
@@ -169,11 +209,18 @@ fun EditorScreen(
                                     } else {
                                         ""
                                     }
+                                    val archiveOrigin = activeTab.archiveOrigin
+                                    val archiveBadge = if (archiveOrigin != null) {
+                                        " • ${stringResource(R.string.editor_inside_archive, archiveOrigin.archiveFile.name)}"
+                                    } else {
+                                        ""
+                                    }
                                     Text(
-                                        text = "$zoomLabel$roBadge$binBadge",
+                                        text = "$zoomLabel$roBadge$binBadge$archiveBadge",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             } else {
@@ -181,12 +228,7 @@ fun EditorScreen(
                             }
                         },
                         navigationIcon = {
-                            IconButton(
-                                onClick = {
-                                    controller.flush()
-                                    onBackToBrowser()
-                                },
-                            ) {
+                            IconButton(onClick = exitEditor) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                     contentDescription = stringResource(R.string.editor_back_to_browser),
@@ -263,7 +305,9 @@ fun EditorScreen(
                                                 vm.toggleWordWrapActiveTab()
                                             },
                                         )
-                                        if (!activeTab.isPagedMode) {
+                                        val allowToggleReadOnly = !activeTab.isPagedMode &&
+                                            (activeTab.archiveOrigin == null || activeTab.archiveOrigin.canWriteBack)
+                                        if (allowToggleReadOnly) {
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.editor_read_only)) },
                                                 trailingIcon = {
@@ -313,6 +357,9 @@ fun EditorScreen(
                             }
                         },
                     )
+                    if (ui.saving) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                     if (ui.tabs.isNotEmpty()) {
                         EditorTabStrip(
                             tabs = ui.tabs,
@@ -335,19 +382,10 @@ fun EditorScreen(
                         SearchReplaceBar(
                             search = ui.search,
                             canReplace = !activeTab.isPagedMode && !activeTab.readOnly,
-                            onQueryChange = {
-                                if (!activeTab.isPagedMode) controller.flush()
-                                vm.updateSearchQuery(it)
-                            },
+                            onQueryChange = vm::updateSearchQuery,
                             onReplacementChange = vm::updateReplacement,
-                            onToggleCase = {
-                                if (!activeTab.isPagedMode) controller.flush()
-                                vm.toggleCaseSensitive()
-                            },
-                            onToggleRegex = {
-                                if (!activeTab.isPagedMode) controller.flush()
-                                vm.toggleRegex()
-                            },
+                            onToggleCase = vm::toggleCaseSensitive,
+                            onToggleRegex = vm::toggleRegex,
                             onToggleReplace = vm::toggleReplaceBar,
                             onPrev = {
                                 if (!activeTab.isPagedMode) controller.flush()
@@ -369,7 +407,10 @@ fun EditorScreen(
                                     controller.replaceAllText(fullText)
                                 }
                             },
-                            onClose = vm::closeSearch,
+                            onClose = {
+                                hideKeyboard()
+                                vm.closeSearch()
+                            },
                         )
                     }
                 }
@@ -401,21 +442,22 @@ fun EditorScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
+            val errorRes = activeTab?.errorRes
             when {
-                activeTab == null -> EditorEmptyState(onBackToBrowser = onBackToBrowser)
+                activeTab == null -> EditorEmptyState(onBackToBrowser = exitEditor)
                 activeTab.loading -> Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator()
                 }
-                activeTab.errorRes != null -> EditorErrorState(
-                    message = stringResource(activeTab.errorRes),
-                    onBackToBrowser = onBackToBrowser,
+                errorRes != null -> EditorErrorState(
+                    message = stringResource(errorRes),
+                    onBackToBrowser = exitEditor,
                 )
                 activeTab.isPagedMode -> PagedTextViewer(
                     tab = activeTab,
-                    matches = if (ui.search.open) ui.search.matches else emptyList(),
+                    matches = if (ui.search.open && ui.search.isResultCurrent) ui.search.matches else emptyList(),
                     activeMatchIndex = ui.search.activeMatchIndex,
                     onPrevPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex - 1) },
                     onNextPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex + 1) },
@@ -438,7 +480,11 @@ fun EditorScreen(
                         syntaxHighlighting = activeTab.syntaxHighlighting,
                         fontSizeSp = activeTab.fontSizeSp,
                         searchJumpVersion = ui.search.jumpVersion,
-                        activeSearchMatch = if (ui.search.open) ui.search.activeMatch else null,
+                        activeSearchMatch = if (ui.search.open && ui.search.isResultCurrent) {
+                            ui.search.activeMatch
+                        } else {
+                            null
+                        },
                         onContentMutated = { canUndo, canRedo ->
                             vm.updateDirtyAndUndoState(
                                 tabId = activeTab.id,
@@ -525,12 +571,14 @@ private fun SearchReplaceBar(
                     placeholder = { Text(stringResource(R.string.editor_find_hint)) },
                     singleLine = true,
                     isError = search.invalidRegex,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onNext() }),
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(4.dp))
                 val countText = when {
                     search.invalidRegex -> stringResource(R.string.editor_regex_invalid)
-                    search.query.isEmpty() -> ""
+                    !search.isResultCurrent || search.query.isEmpty() -> ""
                     search.matches.isEmpty() -> "0"
                     search.capped -> {
                         val maxStr = stringResource(
@@ -552,7 +600,7 @@ private fun SearchReplaceBar(
                 }
                 IconButton(
                     onClick = onPrev,
-                    enabled = search.matches.isNotEmpty(),
+                    enabled = search.query.isNotEmpty() && !search.searching,
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowUp,
@@ -561,7 +609,7 @@ private fun SearchReplaceBar(
                 }
                 IconButton(
                     onClick = onNext,
-                    enabled = search.matches.isNotEmpty(),
+                    enabled = search.query.isNotEmpty() && !search.searching,
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
@@ -630,7 +678,7 @@ private fun SearchReplaceBar(
                     Spacer(Modifier.width(4.dp))
                     TextButton(
                         onClick = onReplaceOne,
-                        enabled = search.matches.isNotEmpty() && !search.searching,
+                        enabled = search.isResultCurrent && search.matches.isNotEmpty() && !search.searching,
                     ) {
                         Text(stringResource(R.string.editor_replace_one))
                     }

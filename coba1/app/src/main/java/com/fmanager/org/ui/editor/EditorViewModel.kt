@@ -8,12 +8,12 @@ import com.fmanager.org.data.EditorTabSnapshot
 import com.fmanager.org.data.LineEnding
 import com.fmanager.org.data.SessionStore
 import com.fmanager.org.data.TextFileRepository
+import com.fmanager.org.data.archive.ArchiveEditOrigin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +37,13 @@ data class EditorSnack(
 sealed interface EditorPrompt {
     data class BinaryFileConfirm(val file: File, val sizeBytes: Long) : EditorPrompt
     data class CloseTabConfirm(val tabId: String, val fileName: String) : EditorPrompt
+    data class UpdateArchiveConfirm(
+        val tabId: String,
+        val entryName: String,
+        val tempFile: File,
+        val origin: ArchiveEditOrigin,
+        val closeAfter: Boolean,
+    ) : EditorPrompt
     data class ExitAppConfirm(val openCount: Int, val dirtyNames: List<String>) : EditorPrompt
 }
 
@@ -61,6 +68,7 @@ data class EditorTab(
     val cursorLine: Int = 0,
     val lineEnding: LineEnding = LineEnding.LF,
     val bufferVersion: Int = 0,
+    val archiveOrigin: ArchiveEditOrigin? = null,
 )
 
 data class SearchUiState(
@@ -71,6 +79,10 @@ data class SearchUiState(
     val caseSensitive: Boolean = false,
     val useRegex: Boolean = false,
     val searching: Boolean = false,
+    val hasSearched: Boolean = false,
+    val searchedQuery: String = "",
+    val searchedCaseSensitive: Boolean = false,
+    val searchedUseRegex: Boolean = false,
     val invalidRegex: Boolean = false,
     val capped: Boolean = false,
     val matches: List<SearchMatch> = emptyList(),
@@ -78,6 +90,11 @@ data class SearchUiState(
     val jumpVersion: Int = 0,
 ) {
     val activeMatch: SearchMatch? get() = matches.getOrNull(activeMatchIndex)
+    val isResultCurrent: Boolean
+        get() = hasSearched &&
+            searchedQuery == query &&
+            searchedCaseSensitive == caseSensitive &&
+            searchedUseRegex == useRegex
 }
 
 data class EditorUi(
@@ -94,7 +111,8 @@ data class EditorUi(
 }
 
 /**
- * Mengelola multi-tab editor, buffer teks berbatas RAM, Cari & Ganti asinkron, dan sesi tutup/keluar.
+ * Mengelola multi-tab editor, buffer teks berbatas RAM, Cari & Ganti manual (tanpa auto-jump saat ketik),
+ * integrasi pembaruan entri arsip, dan sesi tutup/keluar.
  */
 class EditorViewModel(
     private val sessionStore: SessionStore,
@@ -106,7 +124,6 @@ class EditorViewModel(
     private val _snack = Channel<EditorSnack>(capacity = Channel.BUFFERED)
     val snack: Flow<EditorSnack> = _snack.receiveAsFlow()
 
-    // Cache LRU buffer teks per tabId. Tab bersih tidak aktif bisa dibersihkan jika melebihi anggaran RAM.
     private val buffers = LinkedHashMap<String, String>(8, 0.75f, true)
     private val loadJobs = mutableMapOf<String, Job>()
     private var openJob: Job? = null
@@ -179,9 +196,20 @@ class EditorViewModel(
         }
     }
 
-    fun openFile(file: File, onNavigateToEditor: () -> Unit = {}) {
+    fun openFile(
+        file: File,
+        archiveOrigin: ArchiveEditOrigin? = null,
+        onNavigateToEditor: () -> Unit = {},
+    ) {
         val normalizedPath = normalizePath(file)
-        val existingIdx = _ui.value.tabs.indexOfFirst { it.path == normalizedPath }
+        val existingIdx = _ui.value.tabs.indexOfFirst { tab ->
+            if (archiveOrigin != null && tab.archiveOrigin != null) {
+                tab.archiveOrigin.archiveFile.absolutePath == archiveOrigin.archiveFile.absolutePath &&
+                    tab.archiveOrigin.normalizedEntryPath == archiveOrigin.normalizedEntryPath
+            } else {
+                tab.path == normalizedPath
+            }
+        }
         if (existingIdx >= 0) {
             selectTab(existingIdx)
             onNavigateToEditor()
@@ -204,14 +232,19 @@ class EditorViewModel(
                     return@launch
                 }
                 val paged = probe.sizeBytes > TextFileRepository.FULL_EDITOR_LIMIT_BYTES
+                val forceReadOnly = paged || (archiveOrigin != null && !archiveOrigin.canWriteBack)
                 addAndLoadTab(
                     file = File(normalizedPath),
                     isBinary = false,
-                    readOnly = paged,
+                    readOnly = forceReadOnly,
                     paged = paged,
                     totalBytes = probe.sizeBytes,
                     lineEnding = probe.preferredLineEnding,
+                    archiveOrigin = archiveOrigin,
                 )
+                if (archiveOrigin != null && !archiveOrigin.canWriteBack) {
+                    _snack.trySend(EditorSnack(R.string.archive_readonly_edit_notice))
+                }
                 onNavigateToEditor()
             } catch (e: CancellationException) {
                 throw e
@@ -249,6 +282,7 @@ class EditorViewModel(
                     paged = usePaged,
                     totalBytes = probe.sizeBytes,
                     lineEnding = probe.preferredLineEnding,
+                    archiveOrigin = null,
                 )
                 onNavigateToEditor()
             } catch (e: CancellationException) {
@@ -268,6 +302,7 @@ class EditorViewModel(
             _snack.trySend(EditorSnack(R.string.editor_too_large))
             return
         }
+        val lockedReadOnly = active.isBinary || (active.archiveOrigin != null && !active.archiveOrigin.canWriteBack)
         _ui.update { s ->
             s.copy(
                 tabs = s.tabs.map {
@@ -276,7 +311,7 @@ class EditorViewModel(
                             isPagedMode = false,
                             pagedContent = "",
                             canForceFullLoad = false,
-                            readOnly = it.isBinary,
+                            readOnly = lockedReadOnly,
                             syntaxHighlighting = TextMateSetup.shouldAutoHighlight(
                                 name = it.name,
                                 sizeBytes = it.pagedTotalBytes,
@@ -302,6 +337,7 @@ class EditorViewModel(
         paged: Boolean,
         totalBytes: Long,
         lineEnding: LineEnding,
+        archiveOrigin: ArchiveEditOrigin?,
     ) {
         val id = UUID.randomUUID().toString()
         val name = file.name.ifEmpty { file.absolutePath }
@@ -322,6 +358,7 @@ class EditorViewModel(
                 isPagedMode = paged,
             ),
             lineEnding = lineEnding,
+            archiveOrigin = archiveOrigin,
         )
         _ui.update { s ->
             val updated = s.tabs + tab
@@ -330,6 +367,7 @@ class EditorViewModel(
                 activeTabIndex = updated.lastIndex,
                 canUndo = false,
                 canRedo = false,
+                search = invalidateSearchResults(s.search),
             )
         }
         if (paged) {
@@ -377,10 +415,8 @@ class EditorViewModel(
                         },
                         canUndo = false,
                         canRedo = false,
+                        search = if (s.activeTab?.id == tabId) invalidateSearchResults(s.search) else s.search,
                     )
-                }
-                if (_ui.value.activeTab?.id == tabId && _ui.value.search.open) {
-                    scheduleSearch(debounceMs = 0L)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -452,10 +488,8 @@ class EditorViewModel(
                                 tab
                             }
                         },
+                        search = if (s.activeTab?.id == tabId) invalidateSearchResults(s.search) else s.search,
                     )
-                }
-                if (_ui.value.activeTab?.id == tabId && _ui.value.search.open) {
-                    scheduleSearch(debounceMs = 0L)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -487,22 +521,17 @@ class EditorViewModel(
         val current = _ui.value
         if (index !in current.tabs.indices) return
         val target = current.tabs[index]
+        searchJob?.cancel()
         _ui.update {
             it.copy(
                 activeTabIndex = index,
                 canUndo = false,
                 canRedo = false,
-                search = if (it.search.open) {
-                    it.search.copy(matches = emptyList(), activeMatchIndex = 0, capped = false)
-                } else {
-                    it.search
-                },
+                search = invalidateSearchResults(it.search),
             )
         }
         if (!target.isPagedMode && buffers[target.id] == null && !target.loading) {
             loadFullIntoTab(target.id, File(target.path), isBinary = target.isBinary)
-        } else if (_ui.value.search.open) {
-            scheduleSearch(debounceMs = 0L)
         }
     }
 
@@ -524,9 +553,25 @@ class EditorViewModel(
             _ui.update { it.copy(saving = true) }
             try {
                 TextFileRepository.saveText(File(tab.path), text, tab.lineEnding)
-                _ui.update { it.copy(saving = false) }
-                removeTab(tabId)
-                _snack.trySend(EditorSnack(R.string.editor_saved))
+                val origin = tab.archiveOrigin
+                if (origin != null && origin.canWriteBack) {
+                    _ui.update {
+                        it.copy(
+                            saving = false,
+                            prompt = EditorPrompt.UpdateArchiveConfirm(
+                                tabId = tab.id,
+                                entryName = tab.name,
+                                tempFile = File(tab.path),
+                                origin = origin,
+                                closeAfter = true,
+                            ),
+                        )
+                    }
+                } else {
+                    _ui.update { it.copy(saving = false) }
+                    removeTab(tabId)
+                    _snack.trySend(EditorSnack(R.string.editor_saved))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
@@ -547,6 +592,7 @@ class EditorViewModel(
     private fun removeTab(tabId: String) {
         loadJobs.remove(tabId)?.cancel()
         buffers.remove(tabId)
+        searchJob?.cancel()
         _ui.update { s ->
             val removedIdx = s.tabs.indexOfFirst { it.id == tabId }
             if (removedIdx < 0) return@update s
@@ -564,17 +610,15 @@ class EditorViewModel(
                 canUndo = false,
                 canRedo = false,
                 search = if (remaining.isEmpty()) {
-                    s.search.copy(open = false, matches = emptyList(), activeMatchIndex = 0)
+                    invalidateSearchResults(s.search).copy(open = false)
                 } else {
-                    s.search
+                    invalidateSearchResults(s.search)
                 },
             )
         }
         val active = _ui.value.activeTab
         if (active != null && !active.isPagedMode && buffers[active.id] == null && !active.loading) {
             loadFullIntoTab(active.id, File(active.path), isBinary = active.isBinary)
-        } else if (active != null && _ui.value.search.open) {
-            scheduleSearch(debounceMs = 0L)
         }
     }
 
@@ -606,10 +650,12 @@ class EditorViewModel(
                 },
                 canUndo = if (isActive) canUndo else s.canUndo,
                 canRedo = if (isActive) canRedo else s.canRedo,
+                search = if (contentChanged && isActive && s.search.open) {
+                    invalidateSearchResults(s.search)
+                } else {
+                    s.search
+                },
             )
-        }
-        if (contentChanged && _ui.value.activeTab?.id == tabId && _ui.value.search.open) {
-            scheduleSearch(debounceMs = 0L)
         }
     }
 
@@ -631,6 +677,11 @@ class EditorViewModel(
                 },
                 canUndo = if (isActive) canUndo else s.canUndo,
                 canRedo = if (isActive) canRedo else s.canRedo,
+                search = if (isActive && s.search.open && isDirty) {
+                    invalidateSearchResults(s.search)
+                } else {
+                    s.search
+                },
             )
         }
     }
@@ -677,6 +728,10 @@ class EditorViewModel(
     fun toggleReadOnlyActiveTab() {
         val active = _ui.value.activeTab ?: return
         if (active.isPagedMode) return
+        if (active.archiveOrigin != null && !active.archiveOrigin.canWriteBack) {
+            _snack.trySend(EditorSnack(R.string.archive_readonly_edit_notice))
+            return
+        }
         _ui.update { s ->
             s.copy(
                 tabs = s.tabs.map { tab ->
@@ -707,22 +762,13 @@ class EditorViewModel(
 
     fun exitImmersive() = _ui.update { it.copy(immersive = false) }
 
-    // ---------- Cari & Ganti ----------
+    // ---------- Cari & Ganti (Manual: tidak mencari / melompat saat mengetik) ----------
 
     fun toggleSearch() {
-        val willOpen = !_ui.value.search.open
-        if (willOpen) {
-            _ui.update {
-                it.copy(
-                    immersive = false,
-                    search = it.search.copy(open = true),
-                )
-            }
-            if (_ui.value.search.query.isNotEmpty()) {
-                scheduleSearch(debounceMs = 0L)
-            }
-        } else {
+        if (_ui.value.search.open) {
             closeSearch()
+        } else {
+            openSearch()
         }
     }
 
@@ -733,23 +779,13 @@ class EditorViewModel(
                 search = it.search.copy(open = true),
             )
         }
-        if (_ui.value.search.query.isNotEmpty()) {
-            scheduleSearch(debounceMs = 0L)
-        }
     }
 
     fun closeSearch() {
         searchJob?.cancel()
         _ui.update {
             it.copy(
-                search = it.search.copy(
-                    open = false,
-                    searching = false,
-                    matches = emptyList(),
-                    activeMatchIndex = 0,
-                    capped = false,
-                    invalidRegex = false,
-                ),
+                search = invalidateSearchResults(it.search).copy(open = false),
             )
         }
     }
@@ -759,8 +795,12 @@ class EditorViewModel(
     }
 
     fun updateSearchQuery(query: String) {
-        _ui.update { it.copy(search = it.search.copy(query = query)) }
-        scheduleSearch(debounceMs = 120L)
+        searchJob?.cancel()
+        _ui.update {
+            it.copy(
+                search = invalidateSearchResults(it.search).copy(query = query),
+            )
+        }
     }
 
     fun updateReplacement(replacement: String) {
@@ -768,17 +808,30 @@ class EditorViewModel(
     }
 
     fun toggleCaseSensitive() {
-        _ui.update { it.copy(search = it.search.copy(caseSensitive = !it.search.caseSensitive)) }
-        scheduleSearch(debounceMs = 0L)
+        searchJob?.cancel()
+        _ui.update {
+            it.copy(
+                search = invalidateSearchResults(it.search).copy(caseSensitive = !it.search.caseSensitive),
+            )
+        }
     }
 
     fun toggleRegex() {
-        _ui.update { it.copy(search = it.search.copy(useRegex = !it.search.useRegex)) }
-        scheduleSearch(debounceMs = 0L)
+        searchJob?.cancel()
+        _ui.update {
+            it.copy(
+                search = invalidateSearchResults(it.search).copy(useRegex = !it.search.useRegex),
+            )
+        }
     }
 
     fun findNext() {
         val search = _ui.value.search
+        if (search.query.isEmpty()) return
+        if (!search.isResultCurrent) {
+            runSearchAndJump(startAtLast = false)
+            return
+        }
         if (search.matches.isEmpty()) return
         val next = (search.activeMatchIndex + 1) % search.matches.size
         _ui.update {
@@ -793,6 +846,11 @@ class EditorViewModel(
 
     fun findPrev() {
         val search = _ui.value.search
+        if (search.query.isEmpty()) return
+        if (!search.isResultCurrent) {
+            runSearchAndJump(startAtLast = true)
+            return
+        }
         if (search.matches.isEmpty()) return
         val prev = if (search.activeMatchIndex <= 0) {
             search.matches.lastIndex
@@ -813,6 +871,10 @@ class EditorViewModel(
         val tab = _ui.value.activeTab ?: return
         if (tab.readOnly || tab.isPagedMode) return
         val search = _ui.value.search
+        if (!search.isResultCurrent) {
+            runSearchAndJump(startAtLast = false)
+            return
+        }
         val match = search.activeMatch ?: return
         val text = buffers[tab.id] ?: return
 
@@ -826,7 +888,7 @@ class EditorViewModel(
         ) ?: return
 
         if (onApply(match.startIndex, match.endIndex, replacementText)) {
-            scheduleSearch(debounceMs = 0L, keepIndex = search.activeMatchIndex)
+            runSearchAndJump(startAtLast = false, keepIndex = search.activeMatchIndex)
         }
     }
 
@@ -834,13 +896,13 @@ class EditorViewModel(
         val tab = _ui.value.activeTab ?: return
         if (tab.readOnly || tab.isPagedMode) return
         val search = _ui.value.search
-        if (search.query.isEmpty() || search.invalidRegex) return
+        if (search.query.isEmpty()) return
         val text = buffers[tab.id] ?: return
         val tabId = tab.id
 
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            _ui.update { it.copy(search = it.search.copy(searching = true)) }
+            _ui.update { it.copy(search = it.search.copy(searching = true, invalidRegex = false)) }
             val outcome = withContext(Dispatchers.Default) {
                 val ctx = currentCoroutineContext()
                 EditorSearchEngine.replaceAll(
@@ -863,11 +925,12 @@ class EditorViewModel(
                 return@launch
             }
             if (outcome.replacedCount == 0) {
-                _ui.update { it.copy(search = it.search.copy(searching = false)) }
+                _ui.update { it.copy(search = invalidateSearchResults(it.search).copy(hasSearched = true, searchedQuery = search.query, searchedCaseSensitive = search.caseSensitive, searchedUseRegex = search.useRegex)) }
                 _snack.trySend(EditorSnack(R.string.editor_nothing_replaced))
                 return@launch
             }
             if (onApplyFullText(outcome.newText)) {
+                _ui.update { it.copy(search = invalidateSearchResults(it.search)) }
                 _snack.trySend(
                     EditorSnack(
                         textRes = R.plurals.editor_replaced_count,
@@ -881,25 +944,11 @@ class EditorViewModel(
         }
     }
 
-    private fun scheduleSearch(debounceMs: Long, keepIndex: Int = 0) {
+    private fun runSearchAndJump(startAtLast: Boolean, keepIndex: Int? = null) {
         searchJob?.cancel()
         val tab = _ui.value.activeTab ?: return
         val search = _ui.value.search
-        if (!search.open) return
-        if (search.query.isEmpty()) {
-            _ui.update {
-                it.copy(
-                    search = it.search.copy(
-                        searching = false,
-                        invalidRegex = false,
-                        capped = false,
-                        matches = emptyList(),
-                        activeMatchIndex = 0,
-                    ),
-                )
-            }
-            return
-        }
+        if (!search.open || search.query.isEmpty()) return
 
         val targetText = if (tab.isPagedMode) tab.pagedContent else (buffers[tab.id] ?: "")
         val tabId = tab.id
@@ -908,8 +957,7 @@ class EditorViewModel(
         val useRegex = search.useRegex
 
         searchJob = viewModelScope.launch {
-            if (debounceMs > 0L) delay(debounceMs)
-            _ui.update { it.copy(search = it.search.copy(searching = true)) }
+            _ui.update { it.copy(search = it.search.copy(searching = true, invalidRegex = false)) }
             val outcome = withContext(Dispatchers.Default) {
                 val ctx = currentCoroutineContext()
                 EditorSearchEngine.findMatches(
@@ -929,18 +977,23 @@ class EditorViewModel(
                 ) {
                     return@update s
                 }
-                val safeIdx = if (outcome.matches.isEmpty()) {
-                    0
-                } else {
-                    keepIndex.coerceIn(0, outcome.matches.lastIndex)
+                val idx = when {
+                    outcome.matches.isEmpty() -> 0
+                    keepIndex != null -> keepIndex.coerceIn(0, outcome.matches.lastIndex)
+                    startAtLast -> outcome.matches.lastIndex
+                    else -> 0
                 }
                 s.copy(
                     search = s.search.copy(
                         searching = false,
+                        hasSearched = true,
+                        searchedQuery = query,
+                        searchedCaseSensitive = caseSensitive,
+                        searchedUseRegex = useRegex,
                         invalidRegex = outcome.invalidRegex,
                         capped = outcome.capped,
                         matches = outcome.matches,
-                        activeMatchIndex = safeIdx,
+                        activeMatchIndex = idx,
                         jumpVersion = if (outcome.matches.isNotEmpty()) {
                             s.search.jumpVersion + 1
                         } else {
@@ -951,6 +1004,17 @@ class EditorViewModel(
             }
         }
     }
+
+    private fun invalidateSearchResults(s: SearchUiState): SearchUiState = s.copy(
+        searching = false,
+        hasSearched = false,
+        invalidRegex = false,
+        capped = false,
+        matches = emptyList(),
+        activeMatchIndex = 0,
+    )
+
+    // ---------- Simpan & Konfirmasi Perbarui Arsip ----------
 
     fun dismissPrompt() = _ui.update { it.copy(prompt = null) }
 
@@ -964,19 +1028,38 @@ class EditorViewModel(
             _ui.update { it.copy(saving = true) }
             try {
                 val res = TextFileRepository.saveText(File(active.path), text, active.lineEnding)
-                _ui.update { s ->
-                    s.copy(
-                        saving = false,
-                        tabs = s.tabs.map { tab ->
-                            if (tab.id == active.id) {
-                                tab.copy(isDirty = false, pagedTotalBytes = res.sizeBytes)
-                            } else {
-                                tab
-                            }
-                        },
-                    )
+                val origin = active.archiveOrigin
+                if (origin != null && origin.canWriteBack) {
+                    _ui.update { s ->
+                        s.copy(
+                            saving = false,
+                            tabs = s.tabs.map { tab ->
+                                if (tab.id == active.id) tab.copy(pagedTotalBytes = res.sizeBytes) else tab
+                            },
+                            prompt = EditorPrompt.UpdateArchiveConfirm(
+                                tabId = active.id,
+                                entryName = active.name,
+                                tempFile = File(active.path),
+                                origin = origin,
+                                closeAfter = false,
+                            ),
+                        )
+                    }
+                } else {
+                    _ui.update { s ->
+                        s.copy(
+                            saving = false,
+                            tabs = s.tabs.map { tab ->
+                                if (tab.id == active.id) {
+                                    tab.copy(isDirty = false, pagedTotalBytes = res.sizeBytes)
+                                } else {
+                                    tab
+                                }
+                            },
+                        )
+                    }
+                    _snack.trySend(EditorSnack(R.string.editor_saved))
                 }
-                _snack.trySend(EditorSnack(R.string.editor_saved))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
@@ -987,6 +1070,41 @@ class EditorViewModel(
                 _snack.trySend(EditorSnack(R.string.editor_save_failed))
             }
         }
+    }
+
+    fun confirmArchiveTempOnly(tabId: String, closeAfter: Boolean) {
+        dismissPrompt()
+        _ui.update { s ->
+            s.copy(
+                tabs = s.tabs.map { tab ->
+                    if (tab.id == tabId) tab.copy(isDirty = false) else tab
+                },
+            )
+        }
+        _snack.trySend(EditorSnack(R.string.archive_temp_only_saved))
+        if (closeAfter) removeTab(tabId)
+    }
+
+    fun markArchiveUpdateStarted() {
+        _ui.update { it.copy(saving = true, prompt = null) }
+    }
+
+    fun markArchiveUpdateSuccess(tabId: String, closeAfter: Boolean) {
+        _ui.update { s ->
+            s.copy(
+                saving = false,
+                tabs = s.tabs.map { tab ->
+                    if (tab.id == tabId) tab.copy(isDirty = false) else tab
+                },
+            )
+        }
+        _snack.trySend(EditorSnack(R.string.archive_updated))
+        if (closeAfter) removeTab(tabId)
+    }
+
+    fun markArchiveUpdateFailed() {
+        _ui.update { it.copy(saving = false) }
+        _snack.trySend(EditorSnack(R.string.archive_update_failed))
     }
 
     fun requestExitApp(onExitApproved: () -> Unit) {
@@ -1013,7 +1131,9 @@ class EditorViewModel(
                         TextFileRepository.saveText(File(tab.path), text, tab.lineEnding)
                     }
                 }
-                val snapshots = _ui.value.tabs.map { tab ->
+                // Jangan simpan tab sementara dari dalam arsip ke SessionStore karena cacheDir dibersihkan saat keluar.
+                val persistableTabs = _ui.value.tabs.filter { it.archiveOrigin == null }
+                val snapshots = persistableTabs.map { tab ->
                     EditorTabSnapshot(
                         path = tab.path,
                         cursorLine = tab.cursorLine,
@@ -1022,7 +1142,9 @@ class EditorViewModel(
                         fontSizeSp = tab.fontSizeSp,
                     )
                 }
-                sessionStore.saveTabs(snapshots, _ui.value.activeTabIndex)
+                val activePath = _ui.value.activeTab?.path
+                val safeActiveIdx = persistableTabs.indexOfFirst { it.path == activePath }.coerceAtLeast(0)
+                sessionStore.saveTabs(snapshots, safeActiveIdx)
                 _ui.update { s ->
                     s.copy(
                         saving = false,
@@ -1089,7 +1211,6 @@ class EditorViewModel(
     }
 
     private companion object {
-        // ~12 juta karakter UTF-16 (~24 MB) menjaga heap 256 MB tetap aman untuk multi-tab.
         const val MAX_CACHE_CHARS = 12_000_000L
     }
 }

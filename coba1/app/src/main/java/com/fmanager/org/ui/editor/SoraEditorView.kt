@@ -4,6 +4,7 @@ import android.graphics.Typeface
 import android.os.Build
 import android.util.TypedValue
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +58,10 @@ class SoraEditorController {
 
     fun flush() {
         holder?.flushToCallback()
+    }
+
+    fun hideKeyboard() {
+        holder?.hideKeyboard()
     }
 }
 
@@ -171,7 +176,6 @@ internal class SoraEditorHolder(
         } finally {
             isSettingProgrammatically = false
         }
-        // Reset cache opsi agar dipastikan terpasang ulang pada Content yang baru.
         appliedWordWrap = null
         appliedReadOnly = null
 
@@ -315,6 +319,16 @@ internal class SoraEditorHolder(
         return true
     }
 
+    fun hideKeyboard() {
+        if (released) return
+        val token = editor.windowToken
+        val imm = editor.context.getSystemService(InputMethodManager::class.java)
+        editor.clearFocus()
+        if (token != null) {
+            imm?.hideSoftInputFromWindow(token, 0)
+        }
+    }
+
     fun flushToCallback() {
         if (released) return
         val tabId = currentTabId ?: return
@@ -326,6 +340,7 @@ internal class SoraEditorHolder(
     fun release() {
         if (released) return
         flushToCallback()
+        hideKeyboard()
         released = true
         onContentMutated = null
         onUndoRedoChanged = null

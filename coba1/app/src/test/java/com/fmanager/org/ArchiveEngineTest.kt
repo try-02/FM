@@ -177,6 +177,58 @@ class ArchiveEngineTest {
     }
 
     @Test
+    fun zipUpdateEntry_replacesContentAndLeavesNoTempFiles() = runBlocking {
+        val dir = temp.newFolder("zip_upd")
+        val zipFile = File(dir, "pack.zip")
+        ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
+            zos.putNextEntry(ZipEntry("a/one.txt"))
+            zos.write("lama".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("b.txt"))
+            zos.write("tetap".toByteArray())
+            zos.closeEntry()
+        }
+        val edited = temp.newFile("one.txt").apply { writeText("baru-edited") }
+
+        val engine = ZipArchiveEngine()
+        engine.updateEntry(zipFile, "a/one.txt", edited)
+
+        assertEquals(listOf("pack.zip"), dir.listFiles()?.map { it.name }.orEmpty())
+
+        val out = temp.newFolder("zip_upd_out")
+        engine.extract(zipFile, out, selectedPaths = null)
+        assertEquals("baru-edited", File(out, "a/one.txt").readText())
+        assertEquals("tetap", File(out, "b.txt").readText())
+    }
+
+    @Test
+    fun zipUpdateEntry_encryptedPreservesEncryptionAndPassword() = runBlocking {
+        val src = temp.newFile("cfg.json").apply { writeText("{\"v\":1}") }
+        val dir = temp.newFolder("zip_enc_upd")
+        val zipFile = File(dir, "sec.zip")
+        ZipFile(zipFile, "pw99".toCharArray()).use { z ->
+            val params = ZipParameters().apply {
+                isEncryptFiles = true
+                encryptionMethod = EncryptionMethod.AES
+                fileNameInZip = "sub/cfg.json"
+            }
+            z.addFile(src, params)
+        }
+        val edited = temp.newFile("cfg_new.json").apply { writeText("{\"v\":2}") }
+
+        val engine = ZipArchiveEngine()
+        engine.updateEntry(zipFile, "sub/cfg.json", edited, password = "pw99".toCharArray())
+
+        val entries = engine.list(zipFile)
+        assertEquals(1, entries.size)
+        assertTrue(entries[0].isEncrypted)
+
+        val out = temp.newFolder("zip_enc_upd_out")
+        engine.extract(zipFile, out, selectedPaths = null, password = "pw99".toCharArray())
+        assertEquals("{\"v\":2}", File(out, "sub/cfg.json").readText())
+    }
+
+    @Test
     fun zipExtract_enforcesLimitsAndCleansPartialOnCancel() = runBlocking {
         val bigZip = temp.newFile("big.zip")
         val payload = ByteArray(256 * 1024) { 0x41 }
@@ -385,6 +437,33 @@ class ArchiveEngineTest {
     }
 
     @Test
+    fun tarGz_updateEntry_replacesAtomicallyAndPreservesSiblings() = runBlocking {
+        val dir = temp.newFolder("targz_upd")
+        val tarGz = File(dir, "bundle.tar.gz")
+        TarArchiveOutputStream(GzipCompressorOutputStream(FileOutputStream(tarGz))).use { tos ->
+            tos.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+            val a = "lama".toByteArray()
+            tos.putArchiveEntry(TarArchiveEntry("dir/a.txt").apply { size = a.size.toLong() })
+            tos.write(a)
+            tos.closeArchiveEntry()
+            val b = "utuh".toByteArray()
+            tos.putArchiveEntry(TarArchiveEntry("dir/b.txt").apply { size = b.size.toLong() })
+            tos.write(b)
+            tos.closeArchiveEntry()
+        }
+        val edited = temp.newFile("a_new.txt").apply { writeText("sudah-diperbarui") }
+
+        val engine = TarArchiveEngine(ArchiveFormat.TAR_GZ)
+        engine.updateEntry(tarGz, "dir/a.txt", edited)
+        assertEquals(listOf("bundle.tar.gz"), dir.listFiles()?.map { it.name }.orEmpty())
+
+        val out = temp.newFolder("targz_upd_out")
+        engine.extract(tarGz, out, selectedPaths = null)
+        assertEquals("sudah-diperbarui", File(out, "dir/a.txt").readText())
+        assertEquals("utuh", File(out, "dir/b.txt").readText())
+    }
+
+    @Test
     fun tar_detectsCaseInsensitiveConflictAndResolvesSafely() = runBlocking {
         val tarFile = File(temp.root, "case.tar")
         TarArchiveOutputStream(FileOutputStream(tarFile)).use { tos ->
@@ -570,10 +649,8 @@ class ArchiveEngineTest {
 
     private fun buildStoredRar3(entries: List<Pair<String, ByteArray>>): ByteArray {
         val out = ByteArrayOutputStream()
-        // MarkHeader (RAR3/RAR4)
         out.write(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00))
 
-        // MainHeader (13 byte)
         val main = ByteArray(13)
         main[2] = 0x73
         writeShortLE(main, 3, 0x0000)
@@ -582,23 +659,22 @@ class ArchiveEngineTest {
         writeShortLE(main, 0, mainCrc)
         out.write(main)
 
-        // FileHeader (STORE 0x30) + payload
         for ((name, data) in entries) {
             val nameBytes = name.toByteArray(Charsets.US_ASCII)
             val headSize = 32 + nameBytes.size
             val hdr = ByteArray(headSize)
             hdr[2] = 0x74
-            writeShortLE(hdr, 3, 0x8000) // LONG_BLOCK
+            writeShortLE(hdr, 3, 0x8000)
             writeShortLE(hdr, 5, headSize)
-            writeIntLE(hdr, 7, data.size) // packSize
-            writeIntLE(hdr, 11, data.size) // unpSize
-            hdr[15] = 0x02 // Win32
+            writeIntLE(hdr, 7, data.size)
+            writeIntLE(hdr, 11, data.size)
+            hdr[15] = 0x02
             writeIntLE(hdr, 16, crc32(data, 0, data.size))
-            writeIntLE(hdr, 20, 0) // fileTime
-            hdr[24] = 29 // unpVer
-            hdr[25] = 0x30 // method STORE
+            writeIntLE(hdr, 20, 0)
+            hdr[24] = 29
+            hdr[25] = 0x30
             writeShortLE(hdr, 26, nameBytes.size)
-            writeIntLE(hdr, 28, 0x20) // fileAttr
+            writeIntLE(hdr, 28, 0x20)
             System.arraycopy(nameBytes, 0, hdr, 32, nameBytes.size)
             val hdrCrc = crc32(hdr, 2, headSize - 2) and 0xFFFF
             writeShortLE(hdr, 0, hdrCrc)
@@ -606,7 +682,6 @@ class ArchiveEngineTest {
             out.write(data)
         }
 
-        // EndArcHeader (7 byte, flags 0x4000)
         val end = ByteArray(7)
         end[2] = 0x7B
         writeShortLE(end, 3, 0x4000)

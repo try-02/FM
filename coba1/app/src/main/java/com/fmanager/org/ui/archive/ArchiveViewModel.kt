@@ -9,8 +9,10 @@ import com.fmanager.org.R
 import com.fmanager.org.data.TextFileRepository
 import com.fmanager.org.data.archive.ArchiveConflict
 import com.fmanager.org.data.archive.ArchiveConflictResolution
+import com.fmanager.org.data.archive.ArchiveEditOrigin
 import com.fmanager.org.data.archive.ArchiveEntry
 import com.fmanager.org.data.archive.ArchiveFormat
+import com.fmanager.org.data.archive.ArchiveGuard
 import com.fmanager.org.data.archive.ArchiveInsufficientSpaceException
 import com.fmanager.org.data.archive.ArchiveLimitExceededException
 import com.fmanager.org.data.archive.ArchiveOutOfMemoryException
@@ -83,7 +85,11 @@ sealed interface ArchiveEvent {
     ) : ArchiveEvent
 
     data class Extracted(val count: Int) : ArchiveEvent
-    data class PreviewReady(val file: File, val target: PreviewTarget) : ArchiveEvent
+    data class PreviewReady(
+        val file: File,
+        val target: PreviewTarget,
+        val origin: ArchiveEditOrigin? = null,
+    ) : ArchiveEvent
 }
 
 private sealed interface PendingArchiveAction {
@@ -182,7 +188,6 @@ class ArchiveViewModel(
         loadEntries(file, format, initialFolder)
     }
 
-    /** Membuka arsip dan langsung menampilkan dialog tujuan ekstrak (dipicu dari Browser). */
     fun openArchiveAndExtract(file: File, allowApk: Boolean = false) {
         openArchive(file, allowApk = allowApk, initialFolder = "")
         val parent = file.parentFile?.absolutePath ?: return
@@ -266,12 +271,11 @@ class ArchiveViewModel(
                     )
                 }
             } catch (e: Throwable) {
-                val res = mapErrorStringRes(e)
                 _ui.update {
                     it.copy(
                         loading = false,
                         readError = true,
-                        errorTextRes = res,
+                        errorTextRes = mapErrorStringRes(e),
                         errorDetail = formatErrorDetail(e),
                     )
                 }
@@ -334,8 +338,6 @@ class ArchiveViewModel(
         }
     }
 
-    // ---------- Seleksi ----------
-
     fun toggleSelect(item: ArchiveUiItem) {
         _ui.update { s ->
             val set = s.selected.toMutableSet()
@@ -351,8 +353,6 @@ class ArchiveViewModel(
     fun clearSelection() {
         _ui.update { it.copy(selected = emptySet()) }
     }
-
-    // ---------- Ekstrak ----------
 
     fun requestExtractAll() {
         requestExtractDialog(selectedPaths = null)
@@ -460,12 +460,64 @@ class ArchiveViewModel(
         }
     }
 
+    /** Memperbarui satu entri arsip secara atomik dari file sementara hasil edit Editor. */
+    fun updateArchiveEntry(
+        origin: ArchiveEditOrigin,
+        tempFile: File,
+        onStarted: () -> Unit,
+        onSuccess: () -> Unit,
+        onFailure: () -> Unit,
+    ) {
+        val engine = ArchiveRegistry.engineFor(origin.format)
+        if (engine == null || !engine.supportsWrite || opJob?.isActive == true) {
+            onFailure()
+            return
+        }
+
+        onStarted()
+        opJob = viewModelScope.launch {
+            _opActive.value = true
+            _opProgress.value = ArchiveProgress(origin.normalizedEntryPath, 0, 1, 0L, 0L)
+            var lastEmit = 0L
+            try {
+                val pw = if (_ui.value.archiveFile?.absolutePath == origin.archiveFile.absolutePath) {
+                    cachedPassword
+                } else {
+                    null
+                }
+                engine.updateEntry(
+                    archiveFile = origin.archiveFile,
+                    normalizedEntryPath = origin.normalizedEntryPath,
+                    updatedFile = tempFile,
+                    password = pw,
+                    onProgress = { p ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (lastEmit == 0L || now - lastEmit >= 100L || p.doneEntries == p.totalEntries) {
+                            lastEmit = now
+                            _opProgress.value = p
+                        }
+                    },
+                )
+                if (_ui.value.archiveFile?.absolutePath == origin.archiveFile.absolutePath) {
+                    loadEntries(origin.archiveFile, origin.format, _ui.value.currentFolder)
+                }
+                onSuccess()
+            } catch (e: CancellationException) {
+                onFailure()
+                throw e
+            } catch (_: Throwable) {
+                onFailure()
+            } finally {
+                _opActive.value = false
+                _opProgress.value = null
+            }
+        }
+    }
+
     fun cancelOperation() {
         cancelPendingConflict()
         opJob?.cancel()
     }
-
-    // ---------- Pratinjau ke cacheDir/archive_preview ----------
 
     fun previewItem(item: ArchiveUiItem, target: PreviewTarget = PreviewTarget.AUTO_OPEN) {
         if (item.isDir || previewJob?.isActive == true) return
@@ -479,6 +531,14 @@ class ArchiveViewModel(
         } else {
             target
         }
+
+        val origin = ArchiveEditOrigin(
+            archiveFile = file,
+            format = fmt,
+            normalizedEntryPath = ArchiveGuard.normalizeEntryPath(item.path),
+            isApk = file.name.lowercase(Locale.ROOT).endsWith(".apk"),
+            canWriteBack = engine.supportsWrite,
+        )
 
         previewJob = viewModelScope.launch {
             _ui.update { it.copy(previewLoading = true) }
@@ -503,7 +563,7 @@ class ArchiveViewModel(
                 val exists = withContext(Dispatchers.IO) { extractedFile.isFile }
                 _ui.update { it.copy(previewLoading = false) }
                 if (exists) {
-                    _events.trySend(ArchiveEvent.PreviewReady(extractedFile, resolvedTarget))
+                    _events.trySend(ArchiveEvent.PreviewReady(extractedFile, resolvedTarget, origin))
                 } else {
                     _events.trySend(ArchiveEvent.Snack(R.string.archive_error_corrupt, detail = item.path))
                 }
@@ -533,8 +593,6 @@ class ArchiveViewModel(
             }
         }
     }
-
-    // ---------- Password & Konflik ----------
 
     fun submitPassword(password: String) {
         if (password.isEmpty()) return

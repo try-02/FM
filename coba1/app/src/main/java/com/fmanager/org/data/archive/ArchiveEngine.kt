@@ -2,9 +2,11 @@ package com.fmanager.org.data.archive
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 
 enum class ArchiveFormat {
@@ -18,6 +20,9 @@ enum class ArchiveFormat {
     BZ2,
     XZ,
     RAR;
+
+    val supportsWrite: Boolean
+        get() = this != SEVEN_Z && this != RAR
 
     companion object {
         fun detect(fileName: String, allowApk: Boolean = false): ArchiveFormat? {
@@ -39,6 +44,15 @@ enum class ArchiveFormat {
         }
     }
 }
+
+/** Asal file pratinjau yang dibuka dari dalam arsip (tanpa menyimpan password di sini). */
+data class ArchiveEditOrigin(
+    val archiveFile: File,
+    val format: ArchiveFormat,
+    val normalizedEntryPath: String,
+    val isApk: Boolean,
+    val canWriteBack: Boolean,
+)
 
 data class ArchiveEntry(
     val rawPath: String,
@@ -124,6 +138,9 @@ class ArchiveUnsupportedFormatException(
 interface ArchiveEngine {
     val format: ArchiveFormat
 
+    val supportsWrite: Boolean
+        get() = false
+
     suspend fun list(
         archiveFile: File,
         password: CharArray? = null,
@@ -140,6 +157,17 @@ interface ArchiveEngine {
             ArchiveConflictResolution(ConflictAction.SKIP)
         },
     ): ArchiveExtractResult
+
+    /** Memperbarui satu entri file di dalam arsip secara atomik (lewat file .tmp di folder sama). */
+    suspend fun updateEntry(
+        archiveFile: File,
+        normalizedEntryPath: String,
+        updatedFile: File,
+        password: CharArray? = null,
+        onProgress: (ArchiveProgress) -> Unit = {},
+    ) {
+        throw ArchiveUnsupportedFormatException(format)
+    }
 }
 
 object ArchiveRegistry {
@@ -166,7 +194,7 @@ object ArchiveRegistry {
 }
 
 /**
- * Penjaga keamanan ekstraksi arsip:
+ * Penjaga keamanan ekstraksi dan pembaruan arsip:
  * - Validasi jalur dengan Path.startsWith(Path), tolak symlink (Wajib #2).
  * - Batas jumlah entri, total ukuran dekompresi, & cek ruang kosong (Wajib #3).
  * - Deteksi bentrok nama hanya beda huruf besar/kecil (Wajib #4).
@@ -209,10 +237,6 @@ object ArchiveGuard {
         }
     }
 
-    /**
-     * Memvalidasi bahwa path entri arsip tidak melakukan Zip Slip atau symlink, dan mengembalikan
-     * Path tujuan yang sudah dipastikan berada di dalam [destRoot] via Path.startsWith(Path).
-     */
     fun resolveSafeTarget(
         destRoot: Path,
         rawPath: String,
@@ -255,10 +279,6 @@ object ArchiveGuard {
         return normalizedTarget
     }
 
-    /**
-     * Memastikan destRoot dan setiap folder induk di bawahnya yang sudah ada di disk bukanlah symlink,
-     * dan membuat folder induk yang belum ada sambil memperbarui [diskIndex].
-     */
     fun ensureSafeParentDirs(
         destRoot: Path,
         target: Path,
@@ -337,7 +357,19 @@ object ArchiveGuard {
         }
     }
 
-    /** Menghitung anggaran memori dekoder (KiB) berdasarkan sisa heap VM yang tersedia. */
+    fun replaceFileAtomically(tempFile: Path, targetFile: Path) {
+        try {
+            Files.move(
+                tempFile,
+                targetFile,
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tempFile, targetFile, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
     fun recommendedMemoryLimitKiB(): Int {
         val rt = Runtime.getRuntime()
         val used = rt.totalMemory() - rt.freeMemory()
@@ -347,10 +379,6 @@ object ArchiveGuard {
     }
 }
 
-/**
- * Mengindeks isi direktori per folder sekali baca agar deteksi konflik beda huruf besar/kecil
- * berjalan O(1) dan menangkap bentrok baik terhadap file di disk maupun antar-entri arsip.
- */
 class CaseInsensitiveDiskIndex {
     private val cache = HashMap<Path, MutableMap<String, Path>>()
 

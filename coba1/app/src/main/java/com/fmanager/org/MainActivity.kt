@@ -129,7 +129,6 @@ private fun AppRoot(container: AppContainer) {
         }
     }
 
-    // ViewModel dibuat setelah izin tersedia, agar pemuatan folder/sesi tidak gagal lebih dulu.
     PermissionGate {
         val storageRepo = remember(appContext) { StorageVolumeRepository(appContext) }
         val browserVm: BrowserViewModel = viewModel(
@@ -190,7 +189,6 @@ private fun AppRoot(container: AppContainer) {
             }
         }
 
-        // Aktif hanya saat berada di akar volume Browser dan ada tab editor terbuka.
         BackHandler(enabled = screen == Screen.BROWSER && editorUi.tabs.isNotEmpty()) {
             editorVm.requestExitApp { activity?.finish() }
         }
@@ -251,8 +249,8 @@ private fun AppRoot(container: AppContainer) {
             )
             Screen.ARCHIVE -> ArchiveScreen(
                 vm = archiveVm,
-                onOpenPreviewText = { previewFile ->
-                    editorVm.openFile(previewFile) { screen = Screen.EDITOR }
+                onOpenPreviewText = { previewFile, origin ->
+                    editorVm.openFile(previewFile, archiveOrigin = origin) { screen = Screen.EDITOR }
                 },
                 onOpenPreviewHex = { previewFile ->
                     hexVm.openFile(previewFile)
@@ -280,6 +278,19 @@ private fun AppRoot(container: AppContainer) {
                 },
                 onCloseTabSave = editorVm::confirmCloseTabSave,
                 onCloseTabDiscard = editorVm::confirmCloseTabDiscard,
+                onConfirmArchiveUpdate = { req ->
+                    archiveVm.updateArchiveEntry(
+                        origin = req.origin,
+                        tempFile = req.tempFile,
+                        onStarted = editorVm::markArchiveUpdateStarted,
+                        onSuccess = {
+                            editorVm.markArchiveUpdateSuccess(req.tabId, req.closeAfter)
+                            browserVm.load()
+                        },
+                        onFailure = editorVm::markArchiveUpdateFailed,
+                    )
+                },
+                onConfirmArchiveTempOnly = editorVm::confirmArchiveTempOnly,
                 onExitSaveAndClose = {
                     editorVm.confirmExitSaveAndClose { activity?.finish() }
                 },
@@ -315,6 +326,8 @@ private fun EditorPromptDialog(
     onOpenInHex: (File) -> Unit,
     onCloseTabSave: (String) -> Unit,
     onCloseTabDiscard: (String) -> Unit,
+    onConfirmArchiveUpdate: (EditorPrompt.UpdateArchiveConfirm) -> Unit,
+    onConfirmArchiveTempOnly: (String, Boolean) -> Unit,
     onExitSaveAndClose: () -> Unit,
     onExitDiscardAndClose: () -> Unit,
     onDismiss: () -> Unit,
@@ -399,6 +412,55 @@ private fun EditorPromptDialog(
                     onCancel = onDismiss,
                     onDiscard = { onCloseTabDiscard(prompt.tabId) },
                 )
+            },
+        )
+
+        is EditorPrompt.UpdateArchiveConfirm -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.archive_update_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.archive_update_text,
+                            prompt.entryName,
+                            prompt.origin.archiveFile.name,
+                        ),
+                    )
+                    if (prompt.origin.isApk) {
+                        Text(
+                            text = stringResource(R.string.archive_update_apk_warning),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = { onConfirmArchiveUpdate(prompt) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.archive_update_confirm),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Start,
+                        )
+                    }
+                    TextButton(
+                        onClick = { onConfirmArchiveTempOnly(prompt.tabId, prompt.closeAfter) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.archive_update_skip),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Start,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
 

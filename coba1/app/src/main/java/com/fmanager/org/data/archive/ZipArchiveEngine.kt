@@ -1,5 +1,6 @@
 package com.fmanager.org.data.archive
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -7,8 +8,14 @@ import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.model.FileHeader
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.SyncFailedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -17,9 +24,7 @@ import java.util.zip.DataFormatException
 
 /**
  * Engine arsip ZIP berbasis zip4j 2.12.0.
- * - Membaca header langsung dari Central Directory.
- * - Mengekstrak langsung ke File tujuan melalui ArchiveGuard (anti-Zip-Slip, anti-symlink,
- *   cek ruang kosong, batas zip bomb, konflik case-insensitive, dan pembersihan file parsial).
+ * Mendukung list, ekstrak aman, serta pembaruan entri atomik via file sementara (.tmp).
  */
 class ZipArchiveEngine(
     private val maxEntries: Int = ArchiveGuard.DEFAULT_MAX_ENTRIES,
@@ -27,6 +32,8 @@ class ZipArchiveEngine(
 ) : ArchiveEngine {
 
     override val format: ArchiveFormat = ArchiveFormat.ZIP
+
+    override val supportsWrite: Boolean = true
 
     override suspend fun list(
         archiveFile: File,
@@ -178,12 +185,9 @@ class ZipArchiveEngine(
                                 skipped++
                                 continue
                             }
-                            ConflictAction.RENAME -> {
-                                diskIndex.uniqueTargetIgnoreCase(parent, targetName)
-                            }
+                            ConflictAction.RENAME -> diskIndex.uniqueTargetIgnoreCase(parent, targetName)
                             ConflictAction.OVERWRITE -> {
                                 if (isDirConflict) {
-                                    // Jangan timpa direktori yang ada dengan file biasa secara diam-diam.
                                     skipped++
                                     continue
                                 }
@@ -274,6 +278,140 @@ class ZipArchiveEngine(
             throw mapZipException(e, wasEncrypted = password != null)
         }
     }
+
+    override suspend fun updateEntry(
+        archiveFile: File,
+        normalizedEntryPath: String,
+        updatedFile: File,
+        password: CharArray?,
+        onProgress: (ArchiveProgress) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+
+        val parentDir = archiveFile.parentFile ?: throw IOException("No parent directory for archive")
+        val targetNorm = ArchiveGuard.normalizeEntryPath(normalizedEntryPath)
+        val totalNeeded = archiveFile.length().coerceAtLeast(0L) + updatedFile.length().coerceAtLeast(0L)
+        ArchiveGuard.checkInitialLimitsAndSpace(
+            destDir = parentDir,
+            entryCount = 1,
+            declaredTotalBytes = totalNeeded,
+            maxEntries = maxEntries,
+            maxTotalBytes = maxTotalBytes,
+        )
+
+        val origMeta = try {
+            ZipFile(archiveFile).use { zip ->
+                val header = zip.fileHeaders.firstOrNull {
+                    ArchiveGuard.normalizeEntryPath(it.fileName ?: "") == targetNorm
+                }
+                if (header != null) {
+                    if (isZipSymlink(header)) {
+                        throw ArchiveSecurityException("Cannot update symbolic link entry: $targetNorm")
+                    }
+                    OrigZipMeta(
+                        isEncrypted = header.isEncrypted,
+                        encryptionMethod = header.encryptionMethod,
+                        aesKeyStrength = header.aesExtraDataRecord?.aesKeyStrength,
+                        compressionMethod = header.compressionMethod,
+                        entryName = header.fileName?.replace('\\', '/') ?: targetNorm,
+                    )
+                } else {
+                    OrigZipMeta(
+                        isEncrypted = false,
+                        encryptionMethod = null,
+                        aesKeyStrength = null,
+                        compressionMethod = CompressionMethod.DEFLATE,
+                        entryName = targetNorm,
+                    )
+                }
+            }
+        } catch (e: ArchiveException) {
+            throw e
+        } catch (e: ZipException) {
+            throw ArchiveCorruptException(e.message ?: "Failed to inspect ZIP", e)
+        }
+
+        if (origMeta.isEncrypted && (password == null || password.isEmpty())) {
+            throw ArchivePasswordRequiredException()
+        }
+
+        val tmp = Files.createTempFile(parentDir.toPath(), ".fmanager_upd_", ".tmp")
+        val buf = ByteArray(ArchiveGuard.IO_BUFFER_SIZE)
+        try {
+            var copied = 0L
+            val archiveLen = archiveFile.length().coerceAtLeast(0L)
+            Files.newInputStream(archiveFile.toPath()).use { input ->
+                FileOutputStream(tmp.toFile()).use { out ->
+                    while (true) {
+                        ctx.ensureActive()
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        copied += n
+                        onProgress(ArchiveProgress(targetNorm, 0, 1, copied, archiveLen))
+                    }
+                    out.flush()
+                    try {
+                        out.fd.sync()
+                    } catch (_: SyncFailedException) {
+                        // Abaikan jika filesystem tidak mendukung fsync eksplisit.
+                    }
+                }
+            }
+
+            ctx.ensureActive()
+            val pwCopy = if (origMeta.isEncrypted) password?.copyOf() else null
+            try {
+                ZipFile(tmp.toFile(), pwCopy).use { zip ->
+                    val params = ZipParameters().apply {
+                        fileNameInZip = origMeta.entryName
+                        isOverrideExistingFilesInZip = true
+                        compressionMethod = if (origMeta.compressionMethod == CompressionMethod.STORE) {
+                            CompressionMethod.STORE
+                        } else {
+                            CompressionMethod.DEFLATE
+                        }
+                        if (origMeta.isEncrypted) {
+                            isEncryptFiles = true
+                            encryptionMethod = if (origMeta.encryptionMethod == EncryptionMethod.ZIP_STANDARD) {
+                                EncryptionMethod.ZIP_STANDARD
+                            } else {
+                                EncryptionMethod.AES
+                            }
+                            if (encryptionMethod == EncryptionMethod.AES) {
+                                aesKeyStrength = origMeta.aesKeyStrength ?: AesKeyStrength.KEY_STRENGTH_256
+                            }
+                        }
+                    }
+                    zip.addFile(updatedFile, params)
+                }
+            } finally {
+                pwCopy?.fill('\u0000')
+            }
+
+            ctx.ensureActive()
+            ArchiveGuard.replaceFileAtomically(tmp, archiveFile.toPath())
+            onProgress(ArchiveProgress(targetNorm, 1, 1, archiveLen, archiveLen))
+        } catch (t: Throwable) {
+            try {
+                Files.deleteIfExists(tmp)
+            } catch (cleanup: IOException) {
+                t.addSuppressed(cleanup)
+            }
+            if (t is ArchiveException || t is CancellationException) throw t
+            if (t is ZipException) throw mapZipException(t, origMeta.isEncrypted)
+            throw ArchiveCorruptException(t.message ?: "Failed to update ZIP archive", t)
+        }
+    }
+
+    private data class OrigZipMeta(
+        val isEncrypted: Boolean,
+        val encryptionMethod: EncryptionMethod?,
+        val aesKeyStrength: AesKeyStrength?,
+        val compressionMethod: CompressionMethod?,
+        val entryName: String,
+    )
 
     private fun isZipSymlink(header: FileHeader): Boolean {
         val ext = header.externalFileAttributes ?: return false

@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
+import com.fmanager.org.data.archive.ArchiveEditOrigin
 import com.fmanager.org.data.archive.ConflictAction
 import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.Dispatchers
@@ -121,7 +122,7 @@ private val PREVIEW_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
 @Composable
 fun ArchiveScreen(
     vm: ArchiveViewModel,
-    onOpenPreviewText: (File) -> Unit,
+    onOpenPreviewText: (File, ArchiveEditOrigin?) -> Unit,
     onOpenPreviewHex: (File) -> Unit,
     onExtractionCompleted: () -> Unit,
     onBack: () -> Unit,
@@ -182,7 +183,7 @@ fun ArchiveScreen(
                 }
                 is ArchiveEvent.PreviewReady -> {
                     when (event.target) {
-                        PreviewTarget.EDIT_TEXT -> onOpenPreviewText(event.file)
+                        PreviewTarget.EDIT_TEXT -> onOpenPreviewText(event.file, event.origin)
                         PreviewTarget.HEX -> onOpenPreviewHex(event.file)
                         PreviewTarget.AUTO_OPEN, PreviewTarget.EXTERNAL_APP ->
                             scope.launch { openCachedWithSystem(context, event.file) }

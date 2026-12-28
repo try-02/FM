@@ -143,6 +143,7 @@
     <string name="editor_read_only_badge">Hanya baca</string>
     <string name="editor_binary_badge">Biner</string>
     <string name="editor_zoom_badge">%dsp</string>
+    <string name="editor_inside_archive">Di dalam %s</string>
     <string name="symbol_tab">Sisipkan tab</string>
     <string name="symbol_insert">Sisipkan %s</string>
     <string name="editor_find_hint">Cari</string>
@@ -184,46 +185,6 @@
     <string name="exit_save_session">Simpan sesi lalu tutup</string>
     <string name="exit_without_saving">Tutup tanpa menyimpan</string>
 
-    <!-- Hex Viewer -->
-    <string name="hex_title">Hex Viewer</string>
-    <string name="hex_subtitle_info">%1$s • %2$d B/baris • %3$dsp</string>
-    <string name="hex_empty">File kosong (0 B)</string>
-    <string name="hex_read_error">File tidak bisa dibaca</string>
-    <string name="hex_file_changed">Ukuran file berubah saat sedang dibuka</string>
-    <string name="hex_retry">Coba lagi</string>
-    <string name="hex_goto_offset">Loncat ke offset</string>
-    <string name="hex_goto_hint">Offset (mis. 1A4F atau 0x1A4F)</string>
-    <string name="hex_goto_hint_dec">Offset desimal</string>
-    <string name="hex_goto_range">Rentang valid: 0x0 – 0x%s</string>
-    <string name="hex_offset_invalid">Format offset tidak valid</string>
-    <string name="hex_offset_out_of_range">Offset di luar batas file (maks 0x%s)</string>
-    <string name="hex_mode_hex">Hex</string>
-    <string name="hex_mode_dec">Des</string>
-    <string name="hex_search">Cari byte</string>
-    <string name="hex_search_hex_hint">Byte hex (mis. 7F 45 4C 46)</string>
-    <string name="hex_search_ascii_hint">Teks ASCII / UTF-8</string>
-    <string name="hex_search_mode_hex">Hex</string>
-    <string name="hex_search_mode_text">Teks</string>
-    <string name="hex_search_find">Cari</string>
-    <string name="hex_search_next">Cari berikutnya</string>
-    <string name="hex_search_invalid_hex">Masukkan byte hex berjumlah genap</string>
-    <string name="hex_search_not_found">Pola tidak ditemukan</string>
-    <string name="hex_search_found_at">Ditemukan di 0x%s</string>
-    <string name="hex_search_progress">Memindai %d%%</string>
-    <string name="hex_options">Opsi tampilan</string>
-    <string name="hex_cols_auto">Byte/baris: Otomatis (%d)</string>
-    <string name="hex_cols_8">Byte/baris: 8</string>
-    <string name="hex_cols_16">Byte/baris: 16</string>
-    <string name="hex_font_size">Ukuran font (%dsp)</string>
-    <string name="hex_prev_byte">Byte sebelumnya</string>
-    <string name="hex_next_byte">Byte berikutnya</string>
-    <string name="hex_copy_value">Disalin</string>
-    <string name="hex_endian_le">LE</string>
-    <string name="hex_endian_be">BE</string>
-    <string name="hex_close_inspector">Tutup inspektor</string>
-    <string name="hex_inspect_offset">Offset 0x%1$s (%2$d)</string>
-    <string name="hex_missing_value">—</string>
-
     <!-- Archive -->
     <string name="archive_title">Arsip</string>
     <string name="archive_root">Arsip</string>
@@ -257,6 +218,16 @@
     <string name="archive_error_corrupt">Arsip tidak bisa dibaca atau diekstrak</string>
     <string name="archive_error_unsupported">Format arsip ini belum didukung di versi ini</string>
     <string name="archive_preview_preparing">Menyiapkan pratinjau…</string>
+    <string name="archive_update_title">Perbarui arsip?</string>
+    <string name="archive_update_text">Terapkan perubahan pada \"%1$s\" ke dalam \"%2$s\"?</string>
+    <string name="archive_update_apk_warning">Peringatan: memodifikasi APK akan membatalkan tanda tangan digitalnya. APK harus ditandatangani ulang sebelum dipasang.</string>
+    <string name="archive_update_confirm">Perbarui arsip</string>
+    <string name="archive_update_skip">Jangan perbarui</string>
+    <string name="archive_updated">Arsip diperbarui</string>
+    <string name="archive_update_failed">Gagal memperbarui arsip</string>
+    <string name="archive_updating">Memperbarui arsip…</string>
+    <string name="archive_temp_only_saved">Hanya disimpan sementara; arsip asli belum diperbarui</string>
+    <string name="archive_readonly_edit_notice">Format arsip ini hanya baca dan tidak dapat diubah isinya</string>
 
     <!-- Settings -->
     <string name="settings_theme">Tema</string>
