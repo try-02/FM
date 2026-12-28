@@ -1,5 +1,4 @@
 package com.fmanager.org.ui.archive
-
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -115,9 +114,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-
 private val PREVIEW_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArchiveScreen(
@@ -135,7 +132,6 @@ fun ArchiveScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
-
     val selecting = ui.selected.isNotEmpty()
     val selectedSingleFile = remember(ui.selected, ui.items) {
         if (ui.selected.size == 1) {
@@ -145,15 +141,12 @@ fun ArchiveScreen(
             null
         }
     }
-
     LaunchedEffect(locale) {
         vm.refreshIfLocaleChanged(locale)
     }
-
     LaunchedEffect(ui.currentFolder) {
         listState.scrollToItem(0)
     }
-
     LaunchedEffect(Unit) {
         vm.events.collect { event ->
             when (event) {
@@ -192,7 +185,6 @@ fun ArchiveScreen(
             }
         }
     }
-
     BackHandler {
         when {
             selecting -> vm.clearSelection()
@@ -200,7 +192,6 @@ fun ArchiveScreen(
             else -> onBack()
         }
     }
-
     Scaffold(
         topBar = {
             if (selecting) {
@@ -340,7 +331,6 @@ fun ArchiveScreen(
                         textAlign = TextAlign.Center,
                     )
                 }
-
                 ui.readError -> Column(
                     modifier = Modifier.fillMaxSize().padding(32.dp),
                     verticalArrangement = Arrangement.Center,
@@ -367,7 +357,6 @@ fun ArchiveScreen(
                         Text(stringResource(R.string.hex_retry))
                     }
                 }
-
                 ui.items.isEmpty() -> Box(
                     modifier = Modifier.fillMaxSize().padding(32.dp),
                     contentAlignment = Alignment.Center,
@@ -378,7 +367,6 @@ fun ArchiveScreen(
                         textAlign = TextAlign.Center,
                     )
                 }
-
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -407,7 +395,6 @@ fun ArchiveScreen(
             }
         }
     }
-
     when (val prompt = ui.prompt) {
         is ArchivePrompt.ExtractDestination -> ExtractDestinationDialog(
             archiveName = prompt.archiveName,
@@ -432,7 +419,6 @@ fun ArchiveScreen(
         null -> Unit
     }
 }
-
 @Composable
 private fun ArchiveProgressSlot(vm: ArchiveViewModel, contentInsets: WindowInsets) {
     val progress by vm.opProgress.collectAsStateWithLifecycle()
@@ -491,7 +477,6 @@ private fun ArchiveProgressSlot(vm: ArchiveViewModel, contentInsets: WindowInset
         }
     }
 }
-
 @Composable
 private fun ArchiveBreadcrumb(
     rootName: String,
@@ -547,7 +532,6 @@ private fun ArchiveBreadcrumb(
         }
     }
 }
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ArchiveRow(
@@ -619,7 +603,6 @@ private fun ArchiveRow(
         Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
-
 @Composable
 private fun ArchiveSelectMark(selected: Boolean) {
     Box(
@@ -643,7 +626,6 @@ private fun ArchiveSelectMark(selected: Boolean) {
         }
     }
 }
-
 @Composable
 private fun ArchiveSelectionBar(
     singleFile: ArchiveUiItem?,
@@ -655,7 +637,6 @@ private fun ArchiveSelectionBar(
     contentInsets: WindowInsets,
 ) {
     var moreExpanded by remember { mutableStateOf(false) }
-
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Row(
             modifier = Modifier
@@ -703,7 +684,6 @@ private fun ArchiveSelectionBar(
         }
     }
 }
-
 @Composable
 private fun ExtractDestinationDialog(
     archiveName: String,
@@ -714,7 +694,6 @@ private fun ExtractDestinationDialog(
 ) {
     val subPath = remember(parentDir, subfolderName) { File(parentDir, subfolderName).absolutePath }
     var dest by rememberSaveable(archiveName, subPath) { mutableStateOf(subPath) }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.archive_extract_title)) },
@@ -761,9 +740,8 @@ private fun ExtractDestinationDialog(
         },
     )
 }
-
 @Composable
-private fun ArchivePasswordDialog(
+fun ArchivePasswordDialog(
     wrongPassword: Boolean,
     mayBeCorrupt: Boolean,
     onConfirm: (String) -> Unit,
@@ -771,7 +749,6 @@ private fun ArchivePasswordDialog(
 ) {
     val passwordState = rememberTextFieldState()
     var show by remember { mutableStateOf(false) }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.archive_password_title)) },
@@ -819,7 +796,6 @@ private fun ArchivePasswordDialog(
         },
     )
 }
-
 @Composable
 private fun ArchiveConflictDialog(
     incomingPath: String,
@@ -829,7 +805,6 @@ private fun ArchiveConflictDialog(
     onCancel: () -> Unit,
 ) {
     var applyAll by remember { mutableStateOf(false) }
-
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(stringResource(R.string.archive_conflict_title)) },
@@ -886,13 +861,11 @@ private fun ArchiveConflictDialog(
         },
     )
 }
-
 private fun archiveIconFor(item: ArchiveUiItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in PREVIEW_IMAGE_EXTS -> Icons.Filled.Image
     else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
-
 private suspend fun openCachedWithSystem(context: Context, file: File) {
     try {
         val appContext = context.applicationContext

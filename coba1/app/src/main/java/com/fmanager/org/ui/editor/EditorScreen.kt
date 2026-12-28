@@ -1,5 +1,4 @@
 package com.fmanager.org.ui.editor
-
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
@@ -94,14 +93,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.SessionStore
 import com.fmanager.org.util.formatSize
 import kotlin.math.roundToInt
-
 private const val SEARCH_SYMBOL_KEY = "__SEARCH__"
-
 private val EDITOR_SYMBOLS = listOf(
     "⇥" to "\t",
     "{" to "{",
@@ -123,7 +123,6 @@ private val EDITOR_SYMBOLS = listOf(
     "," to ",",
     "🔍" to SEARCH_SYMBOL_KEY,
 )
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
@@ -137,8 +136,8 @@ fun EditorScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var menuExpanded by remember { mutableStateOf(false) }
-
     val hideKeyboard: () -> Unit = {
         controller.hideKeyboard()
         focusManager.clearFocus(force = true)
@@ -149,23 +148,31 @@ fun EditorScreen(
             imm?.hideSoftInputFromWindow(token, 0)
         }
     }
-
     val exitEditor: () -> Unit = {
         controller.flush()
         hideKeyboard()
         onBackToBrowser()
     }
-
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                controller.flush()
+                vm.persistSessionImmediately()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             hideKeyboard()
         }
     }
-
     LaunchedEffect(activeTab?.id) {
         vm.ensureActiveTabLoaded()
     }
-
     BackHandler(enabled = ui.immersive) {
         vm.exitImmersive()
     }
@@ -176,7 +183,6 @@ fun EditorScreen(
     BackHandler(enabled = !ui.immersive && !ui.search.open) {
         exitEditor()
     }
-
     Scaffold(
         topBar = {
             if (!ui.immersive) {
@@ -398,8 +404,8 @@ fun EditorScreen(
                             },
                             onReplaceAll = {
                                 controller.flush()
-                                vm.replaceAllMatches { fullText ->
-                                    controller.replaceAllText(fullText)
+                                vm.replaceAllMatches { expected, fullText ->
+                                    controller.replaceAllTextIfUnchanged(expected, fullText)
                                 }
                             },
                             onClose = {
@@ -439,6 +445,12 @@ fun EditorScreen(
         ) {
             val errorRes = activeTab?.errorRes
             when {
+                activeTab == null && ui.restoringSession -> Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
                 activeTab == null -> EditorEmptyState(onBackToBrowser = exitEditor)
                 activeTab.loading -> Box(
                     modifier = Modifier.fillMaxSize(),
@@ -510,7 +522,6 @@ fun EditorScreen(
                     )
                 }
             }
-
             if (ui.immersive && activeTab != null) {
                 FilledTonalIconButton(
                     onClick = vm::exitImmersive,
@@ -530,7 +541,6 @@ fun EditorScreen(
         }
     }
 }
-
 @Composable
 private fun SearchReplaceBar(
     search: SearchUiState,
@@ -618,7 +628,6 @@ private fun SearchReplaceBar(
                     )
                 }
             }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -657,7 +666,6 @@ private fun SearchReplaceBar(
                     )
                 }
             }
-
             if (canReplace && search.showReplace) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -689,7 +697,6 @@ private fun SearchReplaceBar(
     }
     HorizontalDivider()
 }
-
 @Composable
 private fun EditorTabStrip(
     tabs: List<EditorTab>,
@@ -732,7 +739,6 @@ private fun EditorTabStrip(
         }
     }
 }
-
 @Composable
 private fun SymbolToolbar(onInsert: (String) -> Unit) {
     val bottomInsets = WindowInsets.navigationBars
@@ -741,7 +747,6 @@ private fun SymbolToolbar(onInsert: (String) -> Unit) {
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
     val tabDesc = stringResource(R.string.symbol_tab)
     val searchDesc = stringResource(R.string.editor_search)
-
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 3.dp,
@@ -779,7 +784,6 @@ private fun SymbolToolbar(onInsert: (String) -> Unit) {
         }
     }
 }
-
 @Composable
 private fun PagedTextViewer(
     tab: EditorTab,
@@ -798,7 +802,6 @@ private fun PagedTextViewer(
     val bottomInsets = WindowInsets.navigationBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-
     val matchBg = MaterialTheme.colorScheme.secondaryContainer
     val activeMatchBg = MaterialTheme.colorScheme.primaryContainer
     val annotatedContent: AnnotatedString = remember(
@@ -828,7 +831,6 @@ private fun PagedTextViewer(
             }
         }
     }
-
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(
@@ -859,14 +861,12 @@ private fun PagedTextViewer(
             }
         }
         HorizontalDivider()
-
         val vScroll = rememberScrollState()
         val hScroll = rememberScrollState()
         LaunchedEffect(tab.pagedPageIndex) {
             vScroll.scrollTo(0)
             hScroll.scrollTo(0)
         }
-
         SelectionContainer(
             modifier = Modifier
                 .weight(1f)
@@ -883,7 +883,6 @@ private fun PagedTextViewer(
                 softWrap = tab.wordWrap,
             )
         }
-
         HorizontalDivider()
         Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(
@@ -941,7 +940,6 @@ private fun PagedTextViewer(
         }
     }
 }
-
 @Composable
 private fun EditorEmptyState(onBackToBrowser: () -> Unit) {
     Column(
@@ -969,7 +967,6 @@ private fun EditorEmptyState(onBackToBrowser: () -> Unit) {
         }
     }
 }
-
 @Composable
 private fun EditorErrorState(message: String, onBackToBrowser: () -> Unit) {
     Column(

@@ -1,5 +1,4 @@
 package com.fmanager.org.ui.editor
-
 import android.graphics.Typeface
 import android.os.Build
 import android.util.TypedValue
@@ -33,38 +32,29 @@ import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 import kotlin.math.abs
-
 @Stable
 class SoraEditorController {
     internal var holder: SoraEditorHolder? = null
-
     fun undo() {
         holder?.undo()
     }
-
     fun redo() {
         holder?.redo()
     }
-
     fun insertSymbol(symbol: String) {
         holder?.insertSymbol(symbol)
     }
-
     fun replaceRange(startIndex: Int, endIndex: Int, replacement: String): Boolean =
         holder?.replaceRange(startIndex, endIndex, replacement) == true
-
-    fun replaceAllText(newText: String): Boolean =
-        holder?.replaceAllText(newText) == true
-
+    fun replaceAllTextIfUnchanged(expectedText: String, newText: String): Boolean =
+        holder?.replaceAllTextIfUnchanged(expectedText, newText) == true
     fun flush() {
         holder?.flushToCallback()
     }
-
     fun hideKeyboard() {
         holder?.hideKeyboard()
     }
 }
-
 internal data class EditorPalette(
     val isDark: Boolean,
     val background: Int,
@@ -77,7 +67,6 @@ internal data class EditorPalette(
     val divider: Int,
     val panel: Int,
 )
-
 internal class SoraEditorHolder(
     val editor: CodeEditor,
 ) {
@@ -94,12 +83,10 @@ internal class SoraEditorHolder(
     var appliedSyntaxEnabled: Boolean = false
     var appliedTextMateScheme: Boolean = false
     var lastSearchJumpVersion: Int = 0
-
     private var onContentMutated: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
     private var onUndoRedoChanged: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
     private var onFontSizeChanged: ((Float) -> Unit)? = null
     private var onFlushBuffer: ((tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
-
     init {
         editor.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -110,19 +97,16 @@ internal class SoraEditorHolder(
         editor.isLineNumberEnabled = true
         editor.setPinLineNumber(true)
         editor.getComponent(EditorAutoCompletion::class.java).isEnabled = false
-        // Pastikan Content tidak pernah null sebelum opsi layout seperti wordwrap diterapkan.
         isSettingProgrammatically = true
         try {
             editor.setText("")
         } finally {
             isSettingProgrammatically = false
         }
-
         editor.subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
             if (released || isSettingProgrammatically) return@subscribeEvent
             onContentMutated?.invoke(editor.canUndo(), editor.canRedo())
         }
-
         editor.subscribeEvent(TextSizeChangeEvent::class.java) { event, _ ->
             if (released) return@subscribeEvent
             val rawSp = pxToSp(editor, event.newTextSize)
@@ -139,7 +123,6 @@ internal class SoraEditorHolder(
             onFontSizeChanged?.invoke(clamped)
         }
     }
-
     fun bindCallbacks(
         onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
         onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
@@ -151,7 +134,6 @@ internal class SoraEditorHolder(
         this.onFontSizeChanged = onFontSizeChanged
         this.onFlushBuffer = onFlushBuffer
     }
-
     fun applyContentIfNeeded(
         tabId: String,
         loadToken: String,
@@ -160,14 +142,11 @@ internal class SoraEditorHolder(
     ) {
         if (released) return
         if (lastLoadToken == loadToken && currentTabId == tabId) return
-
-        // Hentikan analyzer tab sebelumnya lebih dulu sebelum isi buffer diganti.
         if (appliedSyntaxEnabled || appliedScope != null) {
             editor.setEditorLanguage(EmptyLanguage())
             appliedSyntaxEnabled = false
             appliedScope = null
         }
-
         currentTabId = tabId
         lastLoadToken = loadToken
         isSettingProgrammatically = true
@@ -178,7 +157,6 @@ internal class SoraEditorHolder(
         }
         appliedWordWrap = null
         appliedReadOnly = null
-
         if (initialLine > 0) {
             editor.post {
                 if (released || currentTabId != tabId) return@post
@@ -191,7 +169,6 @@ internal class SoraEditorHolder(
             }
         }
     }
-
     fun applyAppearanceAndLanguage(
         palette: EditorPalette,
         scopeName: String?,
@@ -200,7 +177,6 @@ internal class SoraEditorHolder(
     ) {
         if (released) return
         val wantTextMate = syntaxEnabled && textMateReady && scopeName != null
-
         if (wantTextMate) {
             if (!appliedTextMateScheme || appliedPalette != palette) {
                 TextMateSetup.setDarkMode(palette.isDark)
@@ -243,7 +219,6 @@ internal class SoraEditorHolder(
             }
         }
     }
-
     fun applyOptions(wordWrap: Boolean, readOnly: Boolean, fontSizeSp: Float) {
         if (released) return
         if (appliedWordWrap != wordWrap) {
@@ -260,12 +235,10 @@ internal class SoraEditorHolder(
             editor.setTextSize(clamped)
         }
     }
-
     fun applySearchJumpIfNeeded(jumpVersion: Int, match: SearchMatch?) {
         if (released || lastSearchJumpVersion == jumpVersion) return
         lastSearchJumpVersion = jumpVersion
         if (match == null) return
-
         editor.post {
             if (released) return@post
             val content = editor.text
@@ -279,7 +252,6 @@ internal class SoraEditorHolder(
             editor.ensureSelectionVisible()
         }
     }
-
     fun undo() {
         if (released || !editor.isEditable) return
         if (editor.canUndo()) {
@@ -287,7 +259,6 @@ internal class SoraEditorHolder(
             onUndoRedoChanged?.invoke(editor.canUndo(), editor.canRedo())
         }
     }
-
     fun redo() {
         if (released || !editor.isEditable) return
         if (editor.canRedo()) {
@@ -295,13 +266,11 @@ internal class SoraEditorHolder(
             onUndoRedoChanged?.invoke(editor.canUndo(), editor.canRedo())
         }
     }
-
     fun insertSymbol(symbol: String) {
         if (released || !editor.isEditable) return
         editor.commitText(symbol)
         onContentMutated?.invoke(editor.canUndo(), editor.canRedo())
     }
-
     fun replaceRange(startIndex: Int, endIndex: Int, replacement: String): Boolean {
         if (released || !editor.isEditable) return false
         val content = editor.text
@@ -310,15 +279,16 @@ internal class SoraEditorHolder(
         flushToCallback()
         return true
     }
-
-    fun replaceAllText(newText: String): Boolean {
+    fun replaceAllTextIfUnchanged(expectedText: String, newText: String): Boolean {
         if (released || !editor.isEditable) return false
         val content = editor.text
+        if (content.length != expectedText.length || content.toString() != expectedText) {
+            return false
+        }
         content.replace(0, content.length, newText)
         flushToCallback()
         return true
     }
-
     fun hideKeyboard() {
         if (released) return
         val token = editor.windowToken
@@ -328,7 +298,6 @@ internal class SoraEditorHolder(
             imm?.hideSoftInputFromWindow(token, 0)
         }
     }
-
     fun flushToCallback() {
         if (released) return
         val tabId = currentTabId ?: return
@@ -336,7 +305,6 @@ internal class SoraEditorHolder(
         val line = editor.firstVisibleLine.coerceAtLeast(0)
         onFlushBuffer?.invoke(tabId, text, line, editor.canUndo(), editor.canRedo())
     }
-
     fun release() {
         if (released) return
         flushToCallback()
@@ -346,11 +314,9 @@ internal class SoraEditorHolder(
         onUndoRedoChanged = null
         onFontSizeChanged = null
         onFlushBuffer = null
-        // Matikan language sebelum release agar thread analyzer latar berhenti bersih (issue #792).
         editor.setEditorLanguage(EmptyLanguage())
         editor.release()
     }
-
     private fun pxToSp(editor: CodeEditor, px: Float): Float {
         val dm = editor.resources.displayMetrics
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -360,13 +326,11 @@ internal class SoraEditorHolder(
             px / pxPerSp
         }
     }
-
     private fun applyMaterialChrome(scheme: EditorColorScheme, p: EditorPalette) {
         val bg = p.background or 0xFF000000.toInt()
         val accent = p.primary or 0xFF000000.toInt()
         val text = p.text or 0xFF000000.toInt()
         val muted = p.muted or 0xFF000000.toInt()
-
         scheme.setColor(EditorColorScheme.WHOLE_BACKGROUND, bg)
         scheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, p.gutterBackground)
         scheme.setColor(EditorColorScheme.LINE_NUMBER, muted)
@@ -403,7 +367,6 @@ internal class SoraEditorHolder(
         }
     }
 }
-
 @Composable
 fun SoraEditorView(
     controller: SoraEditorController,
@@ -427,13 +390,11 @@ fun SoraEditorView(
     val appContext = LocalContext.current.applicationContext
     val scopeName = remember(fileName) { TextMateSetup.scopeForFileName(fileName) }
     var textMateReady by remember { mutableStateOf(TextMateSetup.isInitialized) }
-
     LaunchedEffect(syntaxHighlighting, scopeName) {
         if (syntaxHighlighting && scopeName != null && !textMateReady) {
             textMateReady = TextMateSetup.ensureInitialized(appContext)
         }
     }
-
     val scheme = MaterialTheme.colorScheme
     val isDark = scheme.background.luminance() < 0.5f
     val palette = EditorPalette(
@@ -448,12 +409,10 @@ fun SoraEditorView(
         divider = scheme.outlineVariant.toArgb(),
         panel = scheme.surfaceContainerHigh.toArgb(),
     )
-
     val latestOnMutated = rememberUpdatedState(onContentMutated)
     val latestOnUndoRedo = rememberUpdatedState(onUndoRedoChanged)
     val latestOnFontSize = rememberUpdatedState(onFontSizeChanged)
     val latestOnFlush = rememberUpdatedState(onFlushBuffer)
-
     AndroidView(
         modifier = modifier,
         factory = { ctx ->

@@ -1,5 +1,4 @@
 package com.fmanager.org
-
 import com.fmanager.org.data.archive.ArchiveConflictResolution
 import com.fmanager.org.data.archive.ArchiveEntry
 import com.fmanager.org.data.archive.ArchiveFormat
@@ -49,45 +48,33 @@ import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.coroutines.EmptyCoroutineContext
-
 class ArchiveEngineTest {
-
     @get:Rule
     val temp = TemporaryFolder()
-
     @Test
     fun resolveSafeTarget_blocksZipSlipAndSiblingPrefixAttack() {
         val destRoot = temp.newFolder("dest").toPath().toAbsolutePath().normalize()
-
         try {
             ArchiveGuard.resolveSafeTarget(destRoot, "../../evil.txt", isSymlink = false)
             fail("Seharusnya menolak Zip Slip ../../")
         } catch (_: ArchiveSecurityException) {
-            // diharapkan
         }
-
         val sibling = destRoot.parent.resolve("dest_evil")
         assertFalse(sibling.startsWith(destRoot))
-
         try {
             ArchiveGuard.resolveSafeTarget(destRoot, "..\\evil.txt", isSymlink = false)
             fail("Seharusnya menolak backslash traversal")
         } catch (_: ArchiveSecurityException) {
-            // diharapkan
         }
-
         try {
             ArchiveGuard.resolveSafeTarget(destRoot, "safe/link.txt", isSymlink = true)
             fail("Seharusnya menolak symlink")
         } catch (_: ArchiveSecurityException) {
-            // diharapkan
         }
-
         val ok = ArchiveGuard.resolveSafeTarget(destRoot, "sub/hello.txt", isSymlink = false)
         assertTrue(ok.startsWith(destRoot))
         assertEquals("hello.txt", ok.fileName.toString())
     }
-
     @Test
     fun zipExtract_rejectsMaliciousZipSlipEntry() = runBlocking {
         val badZip = temp.newFile("slip.zip")
@@ -105,7 +92,6 @@ class ArchiveEngineTest {
             assertFalse(File(temp.root, "outside.txt").exists())
         }
     }
-
     @Test
     fun zipExtract_detectsCaseInsensitiveConflictAndResolvesSafely() = runBlocking {
         val zip = temp.newFile("case.zip")
@@ -116,10 +102,8 @@ class ArchiveEngineTest {
         }
         val dest = temp.newFolder("dest_case")
         val existing = File(dest, "readme.txt").apply { writeText("lama") }
-
         val conflictsSeen = mutableListOf<String>()
         val engine = ZipArchiveEngine()
-
         val res = engine.extract(
             archiveFile = zip,
             destDir = dest,
@@ -134,7 +118,6 @@ class ArchiveEngineTest {
         assertEquals("lama", existing.readText())
         assertEquals("baru", File(dest, "Readme (1).txt").readText())
     }
-
     @Test
     fun zipExtract_handlesEncryptedZipMissingWrongAndRightPassword() = runBlocking {
         val srcFile = temp.newFile("secret.txt").apply { writeText("rahasia-123") }
@@ -147,20 +130,16 @@ class ArchiveEngineTest {
             }
             z.addFile(srcFile, params)
         }
-
         val engine = ZipArchiveEngine()
         val entries = engine.list(zipFile)
         assertEquals(1, entries.size)
         assertTrue(entries[0].isEncrypted)
-
         val dest1 = File(temp.root, "out_no_pw")
         try {
             engine.extract(zipFile, dest1, selectedPaths = null, password = null)
             fail("Seharusnya meminta password")
         } catch (_: ArchivePasswordRequiredException) {
-            // diharapkan
         }
-
         val dest2 = File(temp.root, "out_wrong_pw")
         try {
             engine.extract(zipFile, dest2, selectedPaths = null, password = "salah".toCharArray())
@@ -169,13 +148,11 @@ class ArchiveEngineTest {
             assertFalse(e.mayBeCorrupt)
             assertFalse(File(dest2, "secret.txt").exists())
         }
-
         val dest3 = File(temp.root, "out_ok_pw")
         val res = engine.extract(zipFile, dest3, selectedPaths = null, password = "benar123".toCharArray())
         assertEquals(1, res.extractedFiles)
         assertEquals("rahasia-123", File(dest3, "secret.txt").readText())
     }
-
     @Test
     fun zipUpdateEntry_replacesContentAndLeavesNoTempFiles() = runBlocking {
         val dir = temp.newFolder("zip_upd")
@@ -189,18 +166,14 @@ class ArchiveEngineTest {
             zos.closeEntry()
         }
         val edited = temp.newFile("one.txt").apply { writeText("baru-edited") }
-
         val engine = ZipArchiveEngine()
         engine.updateEntry(zipFile, "a/one.txt", edited)
-
         assertEquals(listOf("pack.zip"), dir.listFiles()?.map { it.name }.orEmpty())
-
         val out = temp.newFolder("zip_upd_out")
         engine.extract(zipFile, out, selectedPaths = null)
         assertEquals("baru-edited", File(out, "a/one.txt").readText())
         assertEquals("tetap", File(out, "b.txt").readText())
     }
-
     @Test
     fun zipUpdateEntry_encryptedPreservesEncryptionAndPassword() = runBlocking {
         val src = temp.newFile("cfg.json").apply { writeText("{\"v\":1}") }
@@ -215,19 +188,15 @@ class ArchiveEngineTest {
             z.addFile(src, params)
         }
         val edited = temp.newFile("cfg_new.json").apply { writeText("{\"v\":2}") }
-
         val engine = ZipArchiveEngine()
         engine.updateEntry(zipFile, "sub/cfg.json", edited, password = "pw99".toCharArray())
-
         val entries = engine.list(zipFile)
         assertEquals(1, entries.size)
         assertTrue(entries[0].isEncrypted)
-
         val out = temp.newFolder("zip_enc_upd_out")
         engine.extract(zipFile, out, selectedPaths = null, password = "pw99".toCharArray())
         assertEquals("{\"v\":2}", File(out, "sub/cfg.json").readText())
     }
-
     @Test
     fun zipExtract_enforcesLimitsAndCleansPartialOnCancel() = runBlocking {
         val bigZip = temp.newFile("big.zip")
@@ -237,15 +206,12 @@ class ArchiveEngineTest {
             zos.write(payload)
             zos.closeEntry()
         }
-
         val tightEngine = ZipArchiveEngine(maxEntries = 100, maxTotalBytes = 1024L)
         try {
             tightEngine.extract(bigZip, File(temp.root, "out_limit"), selectedPaths = null)
             fail("Seharusnya ditolak karena melampaui batas ukuran")
         } catch (_: ArchiveLimitExceededException) {
-            // diharapkan
         }
-
         val destCancel = File(temp.root, "out_cancel")
         val normalEngine = ZipArchiveEngine()
         var canceled = false
@@ -267,11 +233,9 @@ class ArchiveEngineTest {
             }
         }
         job.join()
-
         assertTrue(canceled)
         assertFalse(Files.exists(File(destCancel, "data.bin").toPath(), LinkOption.NOFOLLOW_LINKS))
     }
-
     @Test
     fun archiveTreeHelper_synthesizesVirtualFoldersAndSortsFoldersFirst() {
         val entries = listOf(
@@ -282,13 +246,9 @@ class ArchiveEngineTest {
         val rootItems = ArchiveTreeHelper.listFolder(entries, "")
         assertEquals(listOf("src", "a.txt", "b.txt"), rootItems.map { it.name })
         assertTrue(rootItems[0].isDir)
-
         val srcItems = ArchiveTreeHelper.listFolder(entries, "src")
         assertEquals(listOf("Main.kt"), srcItems.map { it.name })
     }
-
-    // ---------- Tes Commit 2: 7z & tar.* / gz / xz ----------
-
     @Test
     fun sevenZ_extractsMultipleSelectedInSinglePassAndRejectsZipSlipAndSymlink() = runBlocking {
         val archive7z = File(temp.root, "bundle.7z")
@@ -310,27 +270,22 @@ class ArchiveEngineTest {
             addText("a/two.txt", "dua")
             addText("bad_link.txt", "target", windowsAttrs = 0xA000 shl 16)
         }
-
         val engine = SevenZArchiveEngine()
         val entries = engine.list(archive7z)
         assertEquals(4, entries.size)
         assertTrue(entries.first { it.name == "bad_link.txt" }.isSymlink)
-
         val dest = File(temp.root, "out_7z")
         val res = engine.extract(archive7z, dest, selectedPaths = setOf("a"))
         assertEquals(2, res.extractedFiles)
         assertEquals("satu", File(dest, "a/one.txt").readText())
         assertEquals("dua", File(dest, "a/two.txt").readText())
         assertFalse(File(dest, "skip.txt").exists())
-
         try {
             engine.extract(archive7z, File(temp.root, "out_7z_link"), selectedPaths = setOf("bad_link.txt"))
             fail("Seharusnya menolak symlink di dalam 7z")
         } catch (_: ArchiveSecurityException) {
-            // diharapkan
         }
     }
-
     @Test
     fun sevenZ_encryptedHandlesMissingWrongWithDualMessageAndRightPassword() = runBlocking {
         val enc7z = File(temp.root, "secret.7z")
@@ -340,20 +295,16 @@ class ArchiveEngineTest {
             out7z.write("rahasia-7z".toByteArray(Charsets.UTF_8))
             out7z.closeArchiveEntry()
         }
-
         val engine = SevenZArchiveEngine()
         val listed = engine.list(enc7z, password = null)
         assertEquals(1, listed.size)
         assertEquals("note.txt", listed[0].name)
-
         val destNoPw = File(temp.root, "out_no_pw_7z")
         try {
             engine.extract(enc7z, destNoPw, selectedPaths = null, password = null)
             fail("Seharusnya meminta password saat ekstrak 7z terenkripsi")
         } catch (_: ArchivePasswordRequiredException) {
-            // diharapkan
         }
-
         val destWrongPw = File(temp.root, "out_wrong_pw_7z")
         try {
             engine.extract(enc7z, destWrongPw, selectedPaths = null, password = "salah".toCharArray())
@@ -362,13 +313,11 @@ class ArchiveEngineTest {
             assertTrue(e.mayBeCorrupt)
             assertFalse(File(destWrongPw, "note.txt").exists())
         }
-
         val destOk = File(temp.root, "out_enc_7z")
         val res = engine.extract(enc7z, destOk, selectedPaths = null, password = "kunci7z".toCharArray())
         assertEquals(1, res.extractedFiles)
         assertEquals("rahasia-7z", File(destOk, "note.txt").readText())
     }
-
     @Test
     fun sevenZ_respectsMemoryLimit() = runBlocking {
         val file7z = File(temp.root, "mem.7z")
@@ -378,16 +327,13 @@ class ArchiveEngineTest {
             out7z.write(ByteArray(32 * 1024) { 0x55 })
             out7z.closeArchiveEntry()
         }
-
         val tinyMemEngine = SevenZArchiveEngine(maxMemoryLimitKiBOverride = 1)
         try {
             tinyMemEngine.extract(file7z, File(temp.root, "out_mem"), selectedPaths = null)
             fail("Seharusnya melempar ArchiveOutOfMemoryException")
         } catch (_: ArchiveOutOfMemoryException) {
-            // diharapkan
         }
     }
-
     @Test
     fun tarGz_and_tarXz_listExtractAndBlockSymlinkAndHardlink() = runBlocking {
         val tarGz = File(temp.root, "pkg.tar.gz")
@@ -398,29 +344,23 @@ class ArchiveEngineTest {
             tos.putArchiveEntry(f1)
             tos.write(data)
             tos.closeArchiveEntry()
-
             val link = TarArchiveEntry("dir/sym", TarConstants.LF_SYMLINK).apply { linkName = "/etc/passwd" }
             tos.putArchiveEntry(link)
             tos.closeArchiveEntry()
         }
-
         val gzEngine = TarArchiveEngine(ArchiveFormat.TAR_GZ)
         val entries = gzEngine.list(tarGz)
         assertEquals(2, entries.size)
         assertTrue(entries.first { it.name == "sym" }.isSymlink)
-
         val outTarGz = File(temp.root, "out_targz")
         val extracted = gzEngine.extract(tarGz, outTarGz, selectedPaths = setOf("dir/file.txt"))
         assertEquals(1, extracted.extractedFiles)
         assertEquals("isi-tar", File(outTarGz, "dir/file.txt").readText())
-
         try {
             gzEngine.extract(tarGz, File(temp.root, "out_targz_bad"), selectedPaths = null)
             fail("Seharusnya menolak symlink TAR")
         } catch (_: ArchiveSecurityException) {
-            // diharapkan
         }
-
         val tarXz = File(temp.root, "pkg.tar.xz")
         TarArchiveOutputStream(XZCompressorOutputStream(FileOutputStream(tarXz))).use { tos ->
             val hl = TarArchiveEntry("hard", TarConstants.LF_LINK).apply { linkName = "other" }
@@ -432,10 +372,8 @@ class ArchiveEngineTest {
             xzEngine.extract(tarXz, File(temp.root, "out_tarxz"), selectedPaths = null)
             fail("Seharusnya menolak hardlink TAR")
         } catch (_: ArchiveSecurityException) {
-            // diharapkan
         }
     }
-
     @Test
     fun tarGz_updateEntry_replacesAtomicallyAndPreservesSiblings() = runBlocking {
         val dir = temp.newFolder("targz_upd")
@@ -452,17 +390,38 @@ class ArchiveEngineTest {
             tos.closeArchiveEntry()
         }
         val edited = temp.newFile("a_new.txt").apply { writeText("sudah-diperbarui") }
-
         val engine = TarArchiveEngine(ArchiveFormat.TAR_GZ)
         engine.updateEntry(tarGz, "dir/a.txt", edited)
         assertEquals(listOf("bundle.tar.gz"), dir.listFiles()?.map { it.name }.orEmpty())
-
         val out = temp.newFolder("targz_upd_out")
         engine.extract(tarGz, out, selectedPaths = null)
         assertEquals("sudah-diperbarui", File(out, "dir/a.txt").readText())
         assertEquals("utuh", File(out, "dir/b.txt").readText())
     }
-
+    @Test
+    fun tarXz_updateEntry_replacesAtomicallyWithBoundedEncoderMemory() = runBlocking {
+        val dir = temp.newFolder("tarxz_upd")
+        val tarXz = File(dir, "bundle.tar.xz")
+        TarArchiveOutputStream(XZCompressorOutputStream(FileOutputStream(tarXz))).use { tos ->
+            tos.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+            val a = "awal".toByteArray()
+            tos.putArchiveEntry(TarArchiveEntry("dir/a.txt").apply { size = a.size.toLong() })
+            tos.write(a)
+            tos.closeArchiveEntry()
+            val b = "tetap".toByteArray()
+            tos.putArchiveEntry(TarArchiveEntry("dir/b.txt").apply { size = b.size.toLong() })
+            tos.write(b)
+            tos.closeArchiveEntry()
+        }
+        val edited = temp.newFile("axz_new.txt").apply { writeText("xz-diperbarui") }
+        val engine = TarArchiveEngine(ArchiveFormat.TAR_XZ, maxMemoryLimitKiBOverride = 16 * 1024)
+        engine.updateEntry(tarXz, "dir/a.txt", edited)
+        assertEquals(listOf("bundle.tar.xz"), dir.listFiles()?.map { it.name }.orEmpty())
+        val out = temp.newFolder("tarxz_upd_out")
+        engine.extract(tarXz, out, selectedPaths = null)
+        assertEquals("xz-diperbarui", File(out, "dir/a.txt").readText())
+        assertEquals("tetap", File(out, "dir/b.txt").readText())
+    }
     @Test
     fun tar_detectsCaseInsensitiveConflictAndResolvesSafely() = runBlocking {
         val tarFile = File(temp.root, "case.tar")
@@ -474,7 +433,6 @@ class ArchiveEngineTest {
         }
         val dest = temp.newFolder("tar_case_dest")
         val existing = File(dest, "notes.txt").apply { writeText("lama") }
-
         val res = TarArchiveEngine(ArchiveFormat.TAR).extract(
             archiveFile = tarFile,
             destDir = dest,
@@ -485,7 +443,6 @@ class ArchiveEngineTest {
         assertEquals("lama", existing.readText())
         assertEquals("satu", File(dest, "Notes (1).txt").readText())
     }
-
     @Test
     fun singleXz_extractsCleanlyRespectsMemoryLimitAndCleansPartialOnCancel() = runBlocking {
         val xzFile = File(temp.root, "log.txt.xz")
@@ -493,25 +450,20 @@ class ArchiveEngineTest {
         XZCompressorOutputStream(FileOutputStream(xzFile)).use { xos ->
             xos.write(payload)
         }
-
         val engine = TarArchiveEngine(ArchiveFormat.XZ)
         val list = engine.list(xzFile)
         assertEquals(1, list.size)
         assertEquals("log.txt", list[0].name)
-
         val outOk = File(temp.root, "out_xz")
         val res = engine.extract(xzFile, outOk, selectedPaths = null)
         assertEquals(1, res.extractedFiles)
         assertEquals(payload.size.toLong(), File(outOk, "log.txt").length())
-
         val tinyEngine = TarArchiveEngine(ArchiveFormat.XZ, maxMemoryLimitKiBOverride = 1)
         try {
             tinyEngine.extract(xzFile, File(temp.root, "out_xz_mem"), selectedPaths = null)
             fail("Seharusnya melempar ArchiveOutOfMemoryException pada XZ")
         } catch (_: ArchiveOutOfMemoryException) {
-            // diharapkan
         }
-
         val outCancel = File(temp.root, "out_xz_cancel")
         var canceled = false
         val job = launch {
@@ -533,9 +485,6 @@ class ArchiveEngineTest {
         assertTrue(canceled)
         assertFalse(Files.exists(File(outCancel, "log.txt").toPath(), LinkOption.NOFOLLOW_LINKS))
     }
-
-    // ---------- Tes Commit 3: RAR (junrar 8.1.2) ----------
-
     @Test
     fun rar_listExtractMultipleEntriesAndResolvesCaseConflict() = runBlocking {
         val rarFile = temp.newFile("sample.rar")
@@ -547,15 +496,12 @@ class ArchiveEngineTest {
                 ),
             ),
         )
-
         val engine = RarArchiveEngine()
         val entries = engine.list(rarFile)
         assertEquals(2, entries.size)
         assertEquals(listOf("dir/hello.txt", "Readme.txt"), entries.map { it.normalizedPath })
-
         val dest = temp.newFolder("rar_dest")
         val existing = File(dest, "readme.txt").apply { writeText("lama") }
-
         val res = engine.extract(
             archiveFile = rarFile,
             destDir = dest,
@@ -567,7 +513,6 @@ class ArchiveEngineTest {
         assertEquals("lama", existing.readText())
         assertEquals("isi-rar", File(dest, "Readme (1).txt").readText())
     }
-
     @Test
     fun rar_blocksZipSlipAndBackslashTraversal() = runBlocking {
         val badRar = temp.newFile("slip.rar")
@@ -585,21 +530,17 @@ class ArchiveEngineTest {
             assertFalse(File(temp.root, "outside.txt").exists())
         }
     }
-
     @Test
     fun rar_cleansPartialOnCancelAndEnforcesLimit() = runBlocking {
         val bigRar = temp.newFile("big.rar")
         val payload = ByteArray(128 * 1024) { 0x42 }
         bigRar.writeBytes(buildStoredRar3(listOf("large.bin" to payload)))
-
         val tightEngine = RarArchiveEngine(maxTotalBytes = 1024L)
         try {
             tightEngine.extract(bigRar, File(temp.root, "out_rar_limit"), selectedPaths = null)
             fail("Seharusnya menolak RAR yang melewati batas byte")
         } catch (_: ArchiveLimitExceededException) {
-            // diharapkan
         }
-
         val cancelDest = File(temp.root, "out_rar_cancel")
         val engine = RarArchiveEngine()
         var canceled = false
@@ -619,16 +560,13 @@ class ArchiveEngineTest {
             }
         }
         job.join()
-
         assertTrue(canceled)
         assertFalse(Files.exists(File(cancelDest, "large.bin").toPath(), LinkOption.NOFOLLOW_LINKS))
     }
-
     @Test
     fun rar_mapsPasswordAndOutOfMemoryExceptionsCorrectly() {
         val engine = RarArchiveEngine()
         val ctx = EmptyCoroutineContext
-
         assertTrue(
             engine.mapRarThrowable(UnsupportedRarEncryptedException(), hadPassword = false, ctx = ctx)
                 is ArchivePasswordRequiredException,
@@ -646,11 +584,9 @@ class ArchiveEngineTest {
                 is ArchiveOutOfMemoryException,
         )
     }
-
     private fun buildStoredRar3(entries: List<Pair<String, ByteArray>>): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00))
-
         val main = ByteArray(13)
         main[2] = 0x73
         writeShortLE(main, 3, 0x0000)
@@ -658,7 +594,6 @@ class ArchiveEngineTest {
         val mainCrc = crc32(main, 2, main.size - 2) and 0xFFFF
         writeShortLE(main, 0, mainCrc)
         out.write(main)
-
         for ((name, data) in entries) {
             val nameBytes = name.toByteArray(Charsets.US_ASCII)
             val headSize = 32 + nameBytes.size
@@ -681,7 +616,6 @@ class ArchiveEngineTest {
             out.write(hdr)
             out.write(data)
         }
-
         val end = ByteArray(7)
         end[2] = 0x7B
         writeShortLE(end, 3, 0x4000)
@@ -689,21 +623,17 @@ class ArchiveEngineTest {
         val endCrc = crc32(end, 2, end.size - 2) and 0xFFFF
         writeShortLE(end, 0, endCrc)
         out.write(end)
-
         return out.toByteArray()
     }
-
     private fun crc32(bytes: ByteArray, offset: Int, length: Int): Int {
         val c = CRC32()
         c.update(bytes, offset, length)
         return c.value.toInt()
     }
-
     private fun writeShortLE(buf: ByteArray, pos: Int, value: Int) {
         buf[pos] = (value and 0xFF).toByte()
         buf[pos + 1] = ((value ushr 8) and 0xFF).toByte()
     }
-
     private fun writeIntLE(buf: ByteArray, pos: Int, value: Int) {
         buf[pos] = (value and 0xFF).toByte()
         buf[pos + 1] = ((value ushr 8) and 0xFF).toByte()

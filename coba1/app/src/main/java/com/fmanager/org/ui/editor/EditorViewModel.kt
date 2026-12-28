@@ -4,15 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fmanager.org.R
 import com.fmanager.org.data.EditorTabSnapshot
+import com.fmanager.org.data.FileProbe
 import com.fmanager.org.data.LineEnding
 import com.fmanager.org.data.SessionStore
 import com.fmanager.org.data.TextFileRepository
 import com.fmanager.org.data.archive.ArchiveEditOrigin
+import com.fmanager.org.ui.archive.ArchiveUpdateResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +27,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.util.UUID
 data class EditorSnack(
     val textRes: Int,
@@ -40,6 +42,16 @@ sealed interface EditorPrompt {
         val tempFile: File,
         val origin: ArchiveEditOrigin,
         val closeAfter: Boolean,
+    ) : EditorPrompt
+    data class ArchiveUpdatePasswordConfirm(
+        val tabId: String,
+        val entryName: String,
+        val tempFile: File,
+        val origin: ArchiveEditOrigin,
+        val closeAfter: Boolean,
+        val exitAfter: Boolean,
+        val wrongPassword: Boolean,
+        val mayBeCorrupt: Boolean,
     ) : EditorPrompt
     data class ExitAppConfirm(
         val openCount: Int,
@@ -61,6 +73,7 @@ data class EditorTab(
     val pagedTotalPages: Int = 1,
     val pagedContent: String = "",
     val pagedTotalBytes: Long = 0L,
+    val pagedLoaded: Boolean = false,
     val canForceFullLoad: Boolean = false,
     val wordWrap: Boolean = false,
     val readOnly: Boolean = false,
@@ -69,6 +82,7 @@ data class EditorTab(
     val cursorLine: Int = 0,
     val lineEnding: LineEnding = LineEnding.LF,
     val bufferVersion: Int = 0,
+    val draftId: String? = null,
     val archiveOrigin: ArchiveEditOrigin? = null,
 )
 data class SearchUiState(
@@ -99,6 +113,7 @@ data class SearchUiState(
 data class EditorUi(
     val tabs: List<EditorTab> = emptyList(),
     val activeTabIndex: Int = 0,
+    val restoringSession: Boolean = false,
     val immersive: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -109,6 +124,13 @@ data class EditorUi(
 ) {
     val activeTab: EditorTab? get() = tabs.getOrNull(activeTabIndex)
 }
+private class RestoredTabEntry(
+    val snap: EditorTabSnapshot,
+    val file: File,
+    val probe: FileProbe,
+    val paged: Boolean,
+    val draftText: String?,
+)
 class EditorViewModel(
     private val sessionStore: SessionStore,
 ) : ViewModel() {
@@ -117,70 +139,156 @@ class EditorViewModel(
     private val _snack = Channel<EditorSnack>(capacity = Channel.BUFFERED)
     val snack: Flow<EditorSnack> = _snack.receiveAsFlow()
     private val buffers = LinkedHashMap<String, String>(8, 0.75f, true)
+    private val lastPersistedDraftText = HashMap<String, String>()
     private val loadJobs = mutableMapOf<String, Job>()
     private var openJob: Job? = null
     private var saveJob: Job? = null
     private var searchJob: Job? = null
+    private var persistJob: Job? = null
+    private var sessionRestored = false
+    private var suppressAutoPersist = false
     init {
         restoreSavedSession()
     }
     fun bufferTextFor(tabId: String): String? = buffers[tabId]
+    fun activeArchivePreviewPaths(): Set<String> =
+        _ui.value.tabs.filter { it.archiveOrigin != null }.map { it.path }.toSet()
     private fun restoreSavedSession() {
         viewModelScope.launch {
-            val session = sessionStore.load()
-            if (session.tabs.isEmpty()) return@launch
-            val existingTabs = withContext(Dispatchers.IO) {
-                session.tabs.mapNotNull { snap ->
-                    val path = File(snap.path).toPath()
-                    if (Files.isRegularFile(path)) {
-                        val size = try {
-                            Files.size(path)
+            _ui.update { it.copy(restoringSession = true) }
+            try {
+                val session = sessionStore.load()
+                if (session.tabs.isEmpty()) {
+                    sessionRestored = true
+                    _ui.update { it.copy(restoringSession = false) }
+                    return@launch
+                }
+                val restoredEntries = withContext(Dispatchers.IO) {
+                    val ctx = currentCoroutineContext()
+                    session.tabs.mapNotNull { snap ->
+                        ctx.ensureActive()
+                        val file = File(snap.path)
+                        val probe = try {
+                            TextFileRepository.probe(file)
                         } catch (_: IOException) {
-                            0L
+                            return@mapNotNull null
+                        } catch (_: SecurityException) {
+                            return@mapNotNull null
                         }
-                        snap to size
-                    } else {
-                        null
+                        val overHardLimit = probe.sizeBytes > TextFileRepository.HARD_FULL_EDITOR_LIMIT_BYTES
+                        val overSoftLimit = probe.sizeBytes > TextFileRepository.FULL_EDITOR_LIMIT_BYTES
+                        val paged = overHardLimit ||
+                            (probe.isBinary && (snap.isPagedMode || overSoftLimit)) ||
+                            (overSoftLimit && (snap.isPagedMode || snap.draftId == null))
+                        val loadedDraft = if (!paged && !probe.isBinary && snap.draftId != null) {
+                            sessionStore.loadDraft(snap.draftId)
+                        } else {
+                            null
+                        }
+                        RestoredTabEntry(
+                            snap = snap,
+                            file = file,
+                            probe = probe,
+                            paged = paged,
+                            draftText = loadedDraft,
+                        )
                     }
                 }
-            }
-            if (existingTabs.isEmpty()) return@launch
-            val restored = existingTabs.map { (snap, size) ->
-                val f = File(snap.path)
-                val name = f.name.ifEmpty { snap.path }
-                EditorTab(
-                    id = UUID.randomUUID().toString(),
-                    path = snap.path,
-                    name = name,
-                    wordWrap = snap.wordWrap,
-                    readOnly = snap.readOnly,
-                    syntaxHighlighting = TextMateSetup.shouldAutoHighlight(
+                sessionRestored = true
+                if (restoredEntries.isEmpty() || _ui.value.tabs.isNotEmpty()) {
+                    _ui.update { it.copy(restoringSession = false) }
+                    return@launch
+                }
+                val restoredTabs = restoredEntries.map { entry ->
+                    val snap = entry.snap
+                    val file = entry.file
+                    val name = file.name.ifEmpty { snap.path }
+                    val hasDraft = entry.draftText != null
+                    val readOnly = snap.readOnly || entry.probe.isBinary || entry.paged
+                    val tabId = UUID.randomUUID().toString()
+                    if (hasDraft) {
+                        buffers[tabId] = entry.draftText!!
+                        if (snap.draftId != null) {
+                            lastPersistedDraftText[tabId] = entry.draftText
+                        }
+                    }
+                    EditorTab(
+                        id = tabId,
+                        path = snap.path,
                         name = name,
-                        sizeBytes = size,
-                        isBinary = false,
-                        isPagedMode = false,
-                    ),
-                    fontSizeSp = snap.fontSizeSp.coerceIn(
-                        SessionStore.MIN_FONT_SP,
-                        SessionStore.MAX_FONT_SP,
-                    ),
-                    cursorLine = snap.cursorLine.coerceAtLeast(0),
-                    pagedTotalBytes = size,
-                )
-            }
-            val safeIndex = session.activeTabIndex.coerceIn(0, restored.lastIndex)
-            _ui.update { s ->
-                if (s.tabs.isNotEmpty()) s
-                else s.copy(tabs = restored, activeTabIndex = safeIndex)
+                        isDirty = hasDraft,
+                        isBinary = entry.probe.isBinary,
+                        isPagedMode = entry.paged,
+                        pagedPageIndex = if (entry.paged) snap.pagedPageIndex.coerceAtLeast(0) else 0,
+                        pagedTotalBytes = entry.probe.sizeBytes,
+                        canForceFullLoad = entry.paged &&
+                            entry.probe.sizeBytes <= TextFileRepository.HARD_FULL_EDITOR_LIMIT_BYTES,
+                        wordWrap = snap.wordWrap,
+                        readOnly = readOnly,
+                        syntaxHighlighting = TextMateSetup.shouldAutoHighlight(
+                            name = name,
+                            sizeBytes = entry.probe.sizeBytes,
+                            isBinary = entry.probe.isBinary,
+                            isPagedMode = entry.paged,
+                        ),
+                        fontSizeSp = snap.fontSizeSp.coerceIn(
+                            SessionStore.MIN_FONT_SP,
+                            SessionStore.MAX_FONT_SP,
+                        ),
+                        cursorLine = snap.cursorLine.coerceAtLeast(0),
+                        lineEnding = entry.probe.preferredLineEnding,
+                        bufferVersion = if (hasDraft) 1 else 0,
+                        draftId = if (hasDraft) snap.draftId else null,
+                    )
+                }
+                val safeIndex = session.activeTabIndex.coerceIn(0, restoredTabs.lastIndex)
+                _ui.update { s ->
+                    if (s.tabs.isNotEmpty()) {
+                        s.copy(restoringSession = false)
+                    } else {
+                        s.copy(
+                            tabs = restoredTabs,
+                            activeTabIndex = safeIndex,
+                            restoringSession = false,
+                        )
+                    }
+                }
+                val activeIds = _ui.value.tabs.map { it.id }.toSet()
+                for (tab in restoredTabs) {
+                    if (tab.id !in activeIds) {
+                        buffers.remove(tab.id)
+                        lastPersistedDraftText.remove(tab.id)
+                    }
+                }
+                if (restoredEntries.size != session.tabs.size) {
+                    schedulePersistSession(immediate = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                sessionRestored = true
+                _ui.update { it.copy(restoringSession = false) }
             }
         }
     }
     fun ensureActiveTabLoaded() {
         val active = _ui.value.activeTab ?: return
         if (active.loading || active.errorRes != null) return
-        if (!active.isPagedMode && buffers[active.id] == null) {
+        if (active.isPagedMode) {
+            if (!active.pagedLoaded) {
+                loadPagedIntoTab(
+                    tabId = active.id,
+                    file = File(active.path),
+                    pageIndex = active.pagedPageIndex,
+                    sanitizeBinary = active.isBinary,
+                )
+            }
+        } else if (buffers[active.id] == null) {
             loadFullIntoTab(active.id, File(active.path), isBinary = active.isBinary)
         }
+    }
+    fun persistSessionImmediately() {
+        schedulePersistSession(immediate = true)
     }
     fun openFile(
         file: File,
@@ -292,6 +400,7 @@ class EditorViewModel(
                         it.copy(
                             isPagedMode = false,
                             pagedContent = "",
+                            pagedLoaded = false,
                             canForceFullLoad = false,
                             readOnly = lockedReadOnly,
                             syntaxHighlighting = TextMateSetup.shouldAutoHighlight(
@@ -310,6 +419,7 @@ class EditorViewModel(
             )
         }
         loadFullIntoTab(active.id, File(active.path), isBinary = active.isBinary)
+        schedulePersistSession(immediate = false)
     }
     private fun addAndLoadTab(
         file: File,
@@ -351,6 +461,7 @@ class EditorViewModel(
                 search = invalidateSearchResults(s.search),
             )
         }
+        schedulePersistSession(immediate = false)
         if (paged) {
             loadPagedIntoTab(id, file, pageIndex = 0, sanitizeBinary = isBinary)
         } else {
@@ -460,6 +571,7 @@ class EditorViewModel(
                                     pagedTotalPages = res.totalPages,
                                     pagedContent = res.pageText,
                                     pagedTotalBytes = res.totalBytes,
+                                    pagedLoaded = true,
                                     canForceFullLoad = res.totalBytes <= TextFileRepository.HARD_FULL_EDITOR_LIMIT_BYTES,
                                 )
                             } else {
@@ -469,6 +581,7 @@ class EditorViewModel(
                         search = if (s.activeTab?.id == tabId) invalidateSearchResults(s.search) else s.search,
                     )
                 }
+                schedulePersistSession(immediate = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
@@ -507,7 +620,17 @@ class EditorViewModel(
                 search = invalidateSearchResults(it.search),
             )
         }
-        if (!target.isPagedMode && buffers[target.id] == null && !target.loading) {
+        schedulePersistSession(immediate = false)
+        if (target.isPagedMode) {
+            if (!target.pagedLoaded && !target.loading) {
+                loadPagedIntoTab(
+                    tabId = target.id,
+                    file = File(target.path),
+                    pageIndex = target.pagedPageIndex,
+                    sanitizeBinary = target.isBinary,
+                )
+            }
+        } else if (buffers[target.id] == null && !target.loading) {
             loadFullIntoTab(target.id, File(target.path), isBinary = target.isBinary)
         }
     }
@@ -520,8 +643,11 @@ class EditorViewModel(
         }
     }
     fun confirmCloseTabSave(tabId: String) {
+        if (saveJob?.isActive == true) {
+            _snack.trySend(EditorSnack(R.string.snack_busy))
+            return
+        }
         dismissPrompt()
-        if (saveJob?.isActive == true) return
         val tab = _ui.value.tabs.firstOrNull { it.id == tabId } ?: return
         val text = buffers[tab.id] ?: return
         saveJob = viewModelScope.launch {
@@ -566,6 +692,7 @@ class EditorViewModel(
     private fun removeTab(tabId: String) {
         loadJobs.remove(tabId)?.cancel()
         buffers.remove(tabId)
+        lastPersistedDraftText.remove(tabId)
         searchJob?.cancel()
         _ui.update { s ->
             val removedIdx = s.tabs.indexOfFirst { it.id == tabId }
@@ -590,9 +717,21 @@ class EditorViewModel(
                 },
             )
         }
+        schedulePersistSession(immediate = false)
         val active = _ui.value.activeTab
-        if (active != null && !active.isPagedMode && buffers[active.id] == null && !active.loading) {
-            loadFullIntoTab(active.id, File(active.path), isBinary = active.isBinary)
+        if (active != null && !active.loading) {
+            if (active.isPagedMode) {
+                if (!active.pagedLoaded) {
+                    loadPagedIntoTab(
+                        tabId = active.id,
+                        file = File(active.path),
+                        pageIndex = active.pagedPageIndex,
+                        sanitizeBinary = active.isBinary,
+                    )
+                }
+            } else if (buffers[active.id] == null) {
+                loadFullIntoTab(active.id, File(active.path), isBinary = active.isBinary)
+            }
         }
     }
     fun syncActiveBuffer(
@@ -613,9 +752,16 @@ class EditorViewModel(
             s.copy(
                 tabs = s.tabs.map { tab ->
                     if (tab.id == tabId) {
+                        val nextDirty = tab.isDirty || isDirty
+                        val nextDraftId = if (nextDirty && tab.archiveOrigin == null && !tab.isPagedMode) {
+                            tab.draftId ?: UUID.randomUUID().toString()
+                        } else {
+                            tab.draftId
+                        }
                         tab.copy(
                             cursorLine = cursorLine.coerceAtLeast(0),
-                            isDirty = tab.isDirty || isDirty,
+                            isDirty = nextDirty,
+                            draftId = nextDraftId,
                         )
                     } else {
                         tab
@@ -630,6 +776,7 @@ class EditorViewModel(
                 },
             )
         }
+        schedulePersistSession(immediate = false)
     }
     fun updateDirtyAndUndoState(
         tabId: String,
@@ -642,7 +789,12 @@ class EditorViewModel(
             s.copy(
                 tabs = s.tabs.map { tab ->
                     if (tab.id == tabId && !tab.isDirty && isDirty) {
-                        tab.copy(isDirty = true)
+                        val nextDraftId = if (tab.archiveOrigin == null && !tab.isPagedMode) {
+                            tab.draftId ?: UUID.randomUUID().toString()
+                        } else {
+                            tab.draftId
+                        }
+                        tab.copy(isDirty = true, draftId = nextDraftId)
                     } else {
                         tab
                     }
@@ -672,6 +824,7 @@ class EditorViewModel(
                 },
             )
         }
+        schedulePersistSession(immediate = false)
     }
     fun zoomPagedText(tabId: String, deltaSp: Float) {
         val tab = _ui.value.tabs.firstOrNull { it.id == tabId } ?: return
@@ -690,6 +843,7 @@ class EditorViewModel(
                 },
             )
         }
+        schedulePersistSession(immediate = false)
     }
     fun toggleReadOnlyActiveTab() {
         val active = _ui.value.activeTab ?: return
@@ -705,6 +859,7 @@ class EditorViewModel(
                 },
             )
         }
+        schedulePersistSession(immediate = false)
     }
     fun toggleSyntaxHighlightingActiveTab() {
         val active = _ui.value.activeTab ?: return
@@ -839,7 +994,7 @@ class EditorViewModel(
             runSearchAndJump(startAtLast = false, keepIndex = search.activeMatchIndex)
         }
     }
-    fun replaceAllMatches(onApplyFullText: (String) -> Boolean) {
+    fun replaceAllMatches(onApplyFullText: (expectedText: String, newText: String) -> Boolean) {
         val tab = _ui.value.activeTab ?: return
         if (tab.readOnly || tab.isPagedMode) return
         val search = _ui.value.search
@@ -866,16 +1021,25 @@ class EditorViewModel(
                 }
                 return@launch
             }
-            if (_ui.value.activeTab?.id != tabId) {
-                _ui.update { it.copy(search = it.search.copy(searching = false)) }
+            if (_ui.value.activeTab?.id != tabId || buffers[tabId] !== text) {
+                _ui.update { it.copy(search = invalidateSearchResults(it.search)) }
                 return@launch
             }
             if (outcome.replacedCount == 0) {
-                _ui.update { it.copy(search = invalidateSearchResults(it.search).copy(hasSearched = true, searchedQuery = search.query, searchedCaseSensitive = search.caseSensitive, searchedUseRegex = search.useRegex)) }
+                _ui.update {
+                    it.copy(
+                        search = invalidateSearchResults(it.search).copy(
+                            hasSearched = true,
+                            searchedQuery = search.query,
+                            searchedCaseSensitive = search.caseSensitive,
+                            searchedUseRegex = search.useRegex,
+                        ),
+                    )
+                }
                 _snack.trySend(EditorSnack(R.string.editor_nothing_replaced))
                 return@launch
             }
-            if (onApplyFullText(outcome.newText)) {
+            if (onApplyFullText(text, outcome.newText)) {
                 _ui.update { it.copy(search = invalidateSearchResults(it.search)) }
                 _snack.trySend(
                     EditorSnack(
@@ -885,7 +1049,7 @@ class EditorViewModel(
                     ),
                 )
             } else {
-                _ui.update { it.copy(search = it.search.copy(searching = false)) }
+                _ui.update { it.copy(search = invalidateSearchResults(it.search)) }
             }
         }
     }
@@ -959,7 +1123,10 @@ class EditorViewModel(
     fun saveActiveTab() {
         val active = _ui.value.activeTab ?: return
         if (active.readOnly || active.isPagedMode || !active.isDirty) return
-        if (saveJob?.isActive == true) return
+        if (saveJob?.isActive == true) {
+            _snack.trySend(EditorSnack(R.string.snack_busy))
+            return
+        }
         val text = buffers[active.id] ?: return
         saveJob = viewModelScope.launch {
             _ui.update { it.copy(saving = true) }
@@ -983,18 +1150,20 @@ class EditorViewModel(
                         )
                     }
                 } else {
+                    lastPersistedDraftText.remove(active.id)
                     _ui.update { s ->
                         s.copy(
                             saving = false,
                             tabs = s.tabs.map { tab ->
                                 if (tab.id == active.id) {
-                                    tab.copy(isDirty = false, pagedTotalBytes = res.sizeBytes)
+                                    tab.copy(isDirty = false, draftId = null, pagedTotalBytes = res.sizeBytes)
                                 } else {
                                     tab
                                 }
                             },
                         )
                     }
+                    schedulePersistSession(immediate = false)
                     _snack.trySend(EditorSnack(R.string.editor_saved))
                 }
             } catch (e: CancellationException) {
@@ -1011,15 +1180,16 @@ class EditorViewModel(
     }
     fun confirmArchiveTempOnly(tabId: String, closeAfter: Boolean) {
         dismissPrompt()
+        lastPersistedDraftText.remove(tabId)
         _ui.update { s ->
             s.copy(
                 tabs = s.tabs.map { tab ->
-                    if (tab.id == tabId) tab.copy(isDirty = false) else tab
+                    if (tab.id == tabId) tab.copy(isDirty = false, draftId = null) else tab
                 },
             )
         }
         _snack.trySend(EditorSnack(R.string.archive_temp_only_saved))
-        if (closeAfter) removeTab(tabId)
+        if (closeAfter) removeTab(tabId) else schedulePersistSession(immediate = false)
     }
     fun markArchiveUpdateStarted() {
         _ui.update {
@@ -1031,20 +1201,52 @@ class EditorViewModel(
         }
     }
     fun markArchiveUpdateSuccess(tabId: String, closeAfter: Boolean) {
+        lastPersistedDraftText.remove(tabId)
         _ui.update { s ->
             s.copy(
                 saving = false,
                 savingStatusRes = null,
                 tabs = s.tabs.map { tab ->
-                    if (tab.id == tabId) tab.copy(isDirty = false) else tab
+                    if (tab.id == tabId) tab.copy(isDirty = false, draftId = null) else tab
                 },
             )
         }
         _snack.trySend(EditorSnack(R.string.archive_updated))
-        if (closeAfter) removeTab(tabId)
+        if (closeAfter) removeTab(tabId) else schedulePersistSession(immediate = false)
+    }
+    fun markArchiveUpdatePasswordRequired(
+        tabId: String,
+        entryName: String,
+        tempFile: File,
+        origin: ArchiveEditOrigin,
+        closeAfter: Boolean,
+        exitAfter: Boolean,
+        wrongPassword: Boolean,
+        mayBeCorrupt: Boolean,
+    ) {
+        _ui.update {
+            it.copy(
+                saving = false,
+                savingStatusRes = null,
+                prompt = EditorPrompt.ArchiveUpdatePasswordConfirm(
+                    tabId = tabId,
+                    entryName = entryName,
+                    tempFile = tempFile,
+                    origin = origin,
+                    closeAfter = closeAfter,
+                    exitAfter = exitAfter,
+                    wrongPassword = wrongPassword,
+                    mayBeCorrupt = mayBeCorrupt,
+                ),
+            )
+        }
+    }
+    fun markArchiveUpdateBusy() {
+        _ui.update { it.copy(saving = false, savingStatusRes = null) }
+        _snack.trySend(EditorSnack(R.string.snack_busy))
     }
     fun markArchiveUpdateFailed() {
-        _ui.update { it.copy(saving = false, savingStatusRes = null) }
+        _ui.update { it.copy(saving = false, savingStatusRes = null, prompt = null) }
         _snack.trySend(EditorSnack(R.string.archive_update_failed))
     }
     fun requestExitApp(onExitApproved: () -> Unit) {
@@ -1069,10 +1271,17 @@ class EditorViewModel(
         }
     }
     fun confirmExitSaveAndClose(
-        onUpdateArchive: suspend (ArchiveEditOrigin, File) -> Boolean = { _, _ -> false },
+        onUpdateArchive: suspend (ArchiveEditOrigin, File) -> ArchiveUpdateResult = { _, _ ->
+            ArchiveUpdateResult.Failed
+        },
         onExitApproved: () -> Unit,
     ) {
-        if (saveJob?.isActive == true) return
+        if (saveJob?.isActive == true) {
+            _snack.trySend(EditorSnack(R.string.snack_busy))
+            return
+        }
+        suppressAutoPersist = true
+        persistJob?.cancel()
         val snapshotTabs = _ui.value.tabs
         val hasDirty = snapshotTabs.any { it.isDirty && !it.isPagedMode }
         saveJob = viewModelScope.launch {
@@ -1091,6 +1300,7 @@ class EditorViewModel(
                         val origin = tab.archiveOrigin
                         if (origin != null) {
                             if (!origin.canWriteBack) {
+                                suppressAutoPersist = false
                                 _ui.update { it.copy(saving = false, savingStatusRes = null) }
                                 _snack.trySend(EditorSnack(R.string.archive_readonly_edit_notice))
                                 return@launch
@@ -1104,20 +1314,44 @@ class EditorViewModel(
                             _ui.update { it.copy(savingStatusRes = R.string.editor_save) }
                             TextFileRepository.saveText(tempFile, text, tab.lineEnding)
                             _ui.update { it.copy(savingStatusRes = R.string.archive_updating) }
-                            val updated = onUpdateArchive(origin, tempFile)
-                            if (!updated) {
-                                _ui.update { it.copy(saving = false, savingStatusRes = null) }
-                                _snack.trySend(EditorSnack(R.string.archive_update_failed))
-                                return@launch
+                            when (val updateRes = onUpdateArchive(origin, tempFile)) {
+                                ArchiveUpdateResult.Success -> Unit
+                                is ArchiveUpdateResult.PasswordRequired -> {
+                                    suppressAutoPersist = false
+                                    _ui.update {
+                                        it.copy(
+                                            saving = false,
+                                            savingStatusRes = null,
+                                            prompt = EditorPrompt.ArchiveUpdatePasswordConfirm(
+                                                tabId = tab.id,
+                                                entryName = tab.name,
+                                                tempFile = tempFile,
+                                                origin = origin,
+                                                closeAfter = false,
+                                                exitAfter = true,
+                                                wrongPassword = updateRes.wrongPassword,
+                                                mayBeCorrupt = updateRes.mayBeCorrupt,
+                                            ),
+                                        )
+                                    }
+                                    return@launch
+                                }
+                                ArchiveUpdateResult.Failed -> {
+                                    suppressAutoPersist = false
+                                    _ui.update { it.copy(saving = false, savingStatusRes = null) }
+                                    _snack.trySend(EditorSnack(R.string.archive_update_failed))
+                                    return@launch
+                                }
                             }
                         } else {
                             _ui.update { it.copy(savingStatusRes = R.string.editor_save) }
                             TextFileRepository.saveText(File(tab.path), text, tab.lineEnding)
                         }
+                        lastPersistedDraftText.remove(tab.id)
                         _ui.update { s ->
                             s.copy(
                                 tabs = s.tabs.map { cur ->
-                                    if (cur.id == tab.id) cur.copy(isDirty = false) else cur
+                                    if (cur.id == tab.id) cur.copy(isDirty = false, draftId = null) else cur
                                 },
                             )
                         }
@@ -1131,6 +1365,10 @@ class EditorViewModel(
                         wordWrap = tab.wordWrap,
                         readOnly = tab.readOnly,
                         fontSizeSp = tab.fontSizeSp,
+                        isPagedMode = tab.isPagedMode,
+                        pagedPageIndex = tab.pagedPageIndex,
+                        isBinary = tab.isBinary,
+                        draftId = null,
                     )
                 }
                 val activePath = _ui.value.activeTab?.path
@@ -1139,24 +1377,34 @@ class EditorViewModel(
                 _ui.update { it.copy(saving = false, savingStatusRes = null) }
                 onExitApproved()
             } catch (e: CancellationException) {
+                suppressAutoPersist = false
                 _ui.update { it.copy(saving = false, savingStatusRes = null) }
                 throw e
             } catch (_: IOException) {
+                suppressAutoPersist = false
                 _ui.update { it.copy(saving = false, savingStatusRes = null) }
                 _snack.trySend(EditorSnack(R.string.editor_save_failed))
             } catch (_: SecurityException) {
+                suppressAutoPersist = false
                 _ui.update { it.copy(saving = false, savingStatusRes = null) }
                 _snack.trySend(EditorSnack(R.string.editor_save_failed))
             }
         }
     }
     fun confirmExitDiscardAndClose(onExitApproved: () -> Unit) {
-        if (saveJob?.isActive == true) return
+        if (saveJob?.isActive == true) {
+            _snack.trySend(EditorSnack(R.string.snack_busy))
+            return
+        }
+        suppressAutoPersist = true
+        persistJob?.cancel()
         saveJob = viewModelScope.launch {
             _ui.update { it.copy(saving = true, prompt = null) }
             try {
+                lastPersistedDraftText.clear()
                 sessionStore.clearTabs()
             } catch (e: CancellationException) {
+                suppressAutoPersist = false
                 _ui.update { it.copy(saving = false) }
                 throw e
             } catch (_: IOException) {
@@ -1164,6 +1412,67 @@ class EditorViewModel(
                 _ui.update { it.copy(saving = false) }
             }
             onExitApproved()
+        }
+    }
+    private fun schedulePersistSession(immediate: Boolean) {
+        if (!sessionRestored || suppressAutoPersist) return
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(PERSIST_DEBOUNCE_MS)
+            }
+            persistCurrentStateToStore()
+        }
+    }
+    private suspend fun persistCurrentStateToStore() {
+        val state = _ui.value
+        val persistableTabs = state.tabs.filter { it.archiveOrigin == null }
+        val draftsToWrite = ArrayList<Pair<String, String>>()
+        val snapshots = ArrayList<EditorTabSnapshot>(persistableTabs.size)
+        for (tab in persistableTabs) {
+            currentCoroutineContext().ensureActive()
+            var snapDraftId: String? = null
+            if (tab.isDirty && !tab.isPagedMode) {
+                val text = buffers[tab.id]
+                val did = tab.draftId
+                if (text != null && did != null) {
+                    snapDraftId = did
+                    if (lastPersistedDraftText[tab.id] !== text) {
+                        draftsToWrite.add(did to text)
+                    }
+                }
+            }
+            snapshots.add(
+                EditorTabSnapshot(
+                    path = tab.path,
+                    cursorLine = tab.cursorLine,
+                    wordWrap = tab.wordWrap,
+                    readOnly = tab.readOnly,
+                    fontSizeSp = tab.fontSizeSp,
+                    isPagedMode = tab.isPagedMode,
+                    pagedPageIndex = tab.pagedPageIndex,
+                    isBinary = tab.isBinary,
+                    draftId = snapDraftId,
+                ),
+            )
+        }
+        val activePath = state.activeTab?.path
+        val safeActiveIdx = persistableTabs.indexOfFirst { it.path == activePath }.coerceAtLeast(0)
+        try {
+            for ((draftId, text) in draftsToWrite) {
+                currentCoroutineContext().ensureActive()
+                if (sessionStore.saveDraft(draftId, text)) {
+                    val tabWithDraft = _ui.value.tabs.firstOrNull { it.draftId == draftId }
+                    if (tabWithDraft != null && buffers[tabWithDraft.id] === text) {
+                        lastPersistedDraftText[tabWithDraft.id] = text
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            sessionStore.saveTabs(snapshots, safeActiveIdx)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
         }
     }
     private fun evictCleanInactiveBuffers(keepTabId: String) {
@@ -1186,12 +1495,15 @@ class EditorViewModel(
             file.absolutePath
         }
     override fun onCleared() {
+        persistJob?.cancel()
         searchJob?.cancel()
         buffers.clear()
+        lastPersistedDraftText.clear()
         loadJobs.values.forEach { it.cancel() }
         loadJobs.clear()
     }
     private companion object {
         const val MAX_CACHE_CHARS = 12_000_000L
+        const val PERSIST_DEBOUNCE_MS = 400L
     }
 }

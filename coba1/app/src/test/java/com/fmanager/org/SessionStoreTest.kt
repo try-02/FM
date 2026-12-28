@@ -1,5 +1,4 @@
 package com.fmanager.org
-
 import com.fmanager.org.data.AppSession
 import com.fmanager.org.data.BookmarkEntry
 import com.fmanager.org.data.EditorTabSnapshot
@@ -9,23 +8,21 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-
 class SessionStoreTest {
-
     @get:Rule
     val temp = TemporaryFolder()
-
     @Test
     fun load_returnsEmptySessionWhenFileAbsent() = runBlocking {
         val store = SessionStore(File(temp.root, "session"))
         assertEquals(AppSession(), store.load())
     }
-
     @Test
     fun saveAndLoad_roundTripsTabsAndBookmarks() = runBlocking {
         val dir = File(temp.root, "session")
@@ -58,11 +55,9 @@ class SessionStoreTest {
                 ),
             ),
         )
-
         store.save(expected)
         assertEquals(expected, store.load())
     }
-
     @Test
     fun save_sanitizesInvalidFieldsAndDuplicates() = runBlocking {
         val store = SessionStore(File(temp.root, "session"))
@@ -76,9 +71,11 @@ class SessionStoreTest {
                     scrollX = -5,
                     scrollY = -1,
                     fontSizeSp = Float.NaN,
+                    pagedPageIndex = -3,
+                    draftId = "../evil",
                 ),
                 EditorTabSnapshot(path = "/a/b.kt", cursorLine = 99),
-                EditorTabSnapshot(path = "/a/c.kt", fontSizeSp = 80f),
+                EditorTabSnapshot(path = "/a/c.kt", fontSizeSp = 80f, draftId = "valid-draft_1"),
                 EditorTabSnapshot(path = "/a/d.kt", fontSizeSp = 2f),
             ),
             activeTabIndex = 99,
@@ -88,35 +85,32 @@ class SessionStoreTest {
                 BookmarkEntry(path = "/folder/Download", label = "Duplikat"),
             ),
         )
-
         store.save(dirty)
         val loaded = store.load()
-
         assertEquals(3, loaded.tabs.size)
         assertEquals("/a/b.kt", loaded.tabs[0].path)
         assertEquals(0, loaded.tabs[0].cursorLine)
         assertEquals(0, loaded.tabs[0].cursorColumn)
         assertEquals(0, loaded.tabs[0].scrollX)
         assertEquals(0, loaded.tabs[0].scrollY)
+        assertEquals(0, loaded.tabs[0].pagedPageIndex)
+        assertNull(loaded.tabs[0].draftId)
         assertEquals(SessionStore.DEFAULT_FONT_SP, loaded.tabs[0].fontSizeSp, 0.001f)
         assertEquals(SessionStore.MAX_FONT_SP, loaded.tabs[1].fontSizeSp, 0.001f)
+        assertEquals("valid-draft_1", loaded.tabs[1].draftId)
         assertEquals(SessionStore.MIN_FONT_SP, loaded.tabs[2].fontSizeSp, 0.001f)
         assertEquals(2, loaded.activeTabIndex)
-
         assertEquals(1, loaded.bookmarks.size)
         assertEquals("Download", loaded.bookmarks[0].label)
         assertEquals(0L, loaded.bookmarks[0].addedAt)
     }
-
     @Test
     fun load_returnsEmptyOnCorruptedJson() = runBlocking {
         val dir = File(temp.root, "session").apply { mkdirs() }
         File(dir, "session.json").writeText("{rusak: [123", Charsets.UTF_8)
-
         val store = SessionStore(dir)
         assertEquals(AppSession(), store.load())
     }
-
     @Test
     fun load_ignoresUnknownJsonKeys() = runBlocking {
         val dir = File(temp.root, "session").apply { mkdirs() }
@@ -134,59 +128,67 @@ class SessionStoreTest {
             """.trimIndent(),
             Charsets.UTF_8,
         )
-
         val store = SessionStore(dir)
         val loaded = store.load()
         assertEquals(1, loaded.tabs.size)
         assertEquals("/tmp/a.kt", loaded.tabs[0].path)
     }
-
     @Test
     fun save_leavesNoTempFilesBehind() = runBlocking {
         val dir = File(temp.root, "session")
         val store = SessionStore(dir)
         store.save(AppSession(tabs = listOf(EditorTabSnapshot(path = "/a.txt"))))
         store.save(AppSession(tabs = listOf(EditorTabSnapshot(path = "/b.txt"))))
-
         val names = dir.listFiles()?.map { it.name }.orEmpty()
         assertEquals(listOf("session.json"), names)
     }
-
+    @Test
+    fun drafts_saveLoadAndPruneOrphansOnSaveTabsAndClearTabs() = runBlocking {
+        val dir = File(temp.root, "session")
+        val store = SessionStore(dir)
+        assertTrue(store.saveDraft("d1", "isi satu"))
+        assertTrue(store.saveDraft("d2", "isi dua"))
+        assertFalse(store.saveDraft("../bad", "x"))
+        assertEquals("isi satu", store.loadDraft("d1"))
+        store.saveTabs(
+            listOf(EditorTabSnapshot(path = "/a.kt", draftId = "d1")),
+            activeTabIndex = 0,
+        )
+        assertEquals("isi satu", store.loadDraft("d1"))
+        assertNull(store.loadDraft("d2"))
+        store.clearTabs()
+        assertNull(store.loadDraft("d1"))
+        assertFalse(File(dir, "drafts").exists())
+    }
     @Test
     fun saveTabsAndClearTabs_preserveBookmarks() = runBlocking {
         val store = SessionStore(File(temp.root, "session"))
         store.addBookmark("/docs", "Dokumen", addedAt = 100L)
         store.saveTabs(listOf(EditorTabSnapshot(path = "/docs/a.txt")), activeTabIndex = 0)
-
         var loaded = store.load()
         assertEquals(1, loaded.tabs.size)
         assertEquals(1, loaded.bookmarks.size)
-
         store.clearTabs()
         loaded = store.load()
         assertTrue(loaded.tabs.isEmpty())
         assertEquals(1, loaded.bookmarks.size)
         assertEquals("Dokumen", loaded.bookmarks[0].label)
     }
-
     @Test
     fun addAndRemoveBookmark_updateAndPreserveTabs() = runBlocking {
         val store = SessionStore(File(temp.root, "session"))
         store.saveTabs(listOf(EditorTabSnapshot(path = "/code/Main.kt")), activeTabIndex = 0)
         store.addBookmark("/code", "Code", addedAt = 1L)
         store.addBookmark("/code", "Kode Utama", addedAt = 2L)
-
         var loaded = store.load()
         assertEquals(1, loaded.bookmarks.size)
         assertEquals("Kode Utama", loaded.bookmarks[0].label)
         assertEquals(1, loaded.tabs.size)
-
         store.removeBookmark("/code")
         loaded = store.load()
         assertTrue(loaded.bookmarks.isEmpty())
         assertEquals(1, loaded.tabs.size)
     }
-
     @Test
     fun concurrentUpdates_doNotLoseEntries() = runBlocking {
         val store = SessionStore(File(temp.root, "session"))
@@ -196,7 +198,6 @@ class SessionStoreTest {
             }
         }
         jobs.awaitAll()
-
         val loaded = store.load()
         assertEquals(20, loaded.bookmarks.size)
     }

@@ -1,5 +1,4 @@
 package com.fmanager.org.ui.hex
-
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -119,7 +117,6 @@ import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HexScreen(
@@ -129,7 +126,6 @@ fun HexScreen(
     val ui by vm.ui.collectAsStateWithLifecycle()
     val fontSp by vm.hexFontSp.collectAsStateWithLifecycle()
     val bytesMode by vm.bytesMode.collectAsStateWithLifecycle()
-
     val context = LocalContext.current
     val resources by rememberUpdatedState(LocalResources.current)
     val locale = LocalLocale.current.platformLocale
@@ -137,10 +133,8 @@ fun HexScreen(
     val listState = rememberLazyListState()
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-
     var menuExpanded by remember { mutableStateOf(false) }
     var goToOpen by rememberSaveable { mutableStateOf(false) }
-
     LaunchedEffect(Unit) {
         vm.snack.collect { msg ->
             val text = if (msg.arg != null) {
@@ -151,14 +145,12 @@ fun HexScreen(
             snackbar.showSnackbar(message = text, duration = SnackbarDuration.Short)
         }
     }
-
     BackHandler(enabled = ui.searchOpen || ui.selectedOffset != null) {
         when {
             ui.searchOpen -> vm.closeSearch()
             ui.selectedOffset != null -> vm.clearSelection()
         }
     }
-
     val rowStyle = remember(fontSp) {
         TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSp.sp)
     }
@@ -172,7 +164,6 @@ fun HexScreen(
     val sample8WidthPx = remember(ui.offsetDigits, rowStyle) {
         textMeasurer.measure(HexFormatter.sampleLine(8, ui.offsetDigits), rowStyle).size.width
     }
-
     Scaffold(
         topBar = {
             Column {
@@ -310,22 +301,7 @@ fun HexScreen(
                         }
                     },
                 )
-                if (ui.searchOpen && !ui.loading && !ui.readError && ui.fileSize > 0L) {
-                    HexSearchBar(
-                        hexMode = ui.searchHexMode,
-                        query = ui.searchQuery,
-                        searching = ui.searching,
-                        progressPct = ui.searchProgressPct,
-                        invalidInput = ui.searchInvalidInput,
-                        hasLastMatch = ui.lastFoundOffset != null,
-                        onModeChange = vm::setSearchMode,
-                        onQueryChange = vm::updateSearchQuery,
-                        onFind = { vm.find(next = false) },
-                        onFindNext = { vm.find(next = true) },
-                        onCancel = vm::cancelSearch,
-                        onClose = vm::closeSearch,
-                    )
-                }
+                HexSearchBarSlot(vm = vm)
             }
         },
         bottomBar = {
@@ -355,7 +331,6 @@ fun HexScreen(
             ) {
                 CircularProgressIndicator()
             }
-
             ui.readError -> Column(
                 modifier = Modifier
                     .padding(padding)
@@ -374,7 +349,6 @@ fun HexScreen(
                     Text(stringResource(R.string.hex_retry))
                 }
             }
-
             ui.fileSize == 0L -> Box(
                 modifier = Modifier
                     .padding(padding)
@@ -388,7 +362,6 @@ fun HexScreen(
                     textAlign = TextAlign.Center,
                 )
             }
-
             else -> BoxWithConstraints(
                 modifier = Modifier
                     .padding(padding)
@@ -397,7 +370,6 @@ fun HexScreen(
                 val scrollbarReservePx = with(density) { 28.dp.roundToPx() }
                 val horizontalPadPx = with(density) { 16.dp.roundToPx() }
                 val availablePx = (constraints.maxWidth - scrollbarReservePx - horizontalPadPx).coerceAtLeast(1)
-
                 val autoFits16 = sample16WidthPx <= availablePx
                 val effectiveBytesPerRow = when (bytesMode) {
                     HexBytesMode.AUTO -> if (autoFits16) 16 else 8
@@ -406,18 +378,21 @@ fun HexScreen(
                 }
                 val neededWidthPx = if (effectiveBytesPerRow == 16) sample16WidthPx else sample8WidthPx
                 val needsHorizontalScroll = neededWidthPx > availablePx
-
                 LaunchedEffect(effectiveBytesPerRow) {
                     vm.onBytesPerRowChanged(effectiveBytesPerRow)
                 }
-
-                LaunchedEffect(ui.scrollRequestToken) {
-                    if (ui.windowRowCount > 0) {
-                        val safeIdx = ui.pendingScrollRow.coerceIn(0, ui.windowRowCount - 1)
+                LaunchedEffect(Unit) {
+                    vm.restoreScrollToAnchorIfReset(listState.firstVisibleItemIndex, effectiveBytesPerRow)
+                }
+                val scrollReq = ui.pendingScrollRequest
+                LaunchedEffect(scrollReq, ui.windowRowCount) {
+                    if (scrollReq != null && ui.windowRowCount > 0) {
+                        val safeIdx = scrollReq.localRow.coerceIn(0, ui.windowRowCount - 1)
                         listState.scrollToItem(safeIdx)
+                        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: safeIdx
+                        vm.consumeScrollRequest(scrollReq.token, safeIdx, lastVisible, effectiveBytesPerRow)
                     }
                 }
-
                 LaunchedEffect(listState, ui.windowStartRow, ui.fileSize, effectiveBytesPerRow) {
                     snapshotFlow {
                         val first = listState.firstVisibleItemIndex
@@ -429,7 +404,6 @@ fun HexScreen(
                             vm.onViewportChanged(first, last, effectiveBytesPerRow)
                         }
                 }
-
                 val contentBottomPad = if (ui.selectedOffset != null) 16.dp else 48.dp
                 val hScroll = rememberScrollState()
                 val listModifier = if (needsHorizontalScroll) {
@@ -443,13 +417,17 @@ fun HexScreen(
                         .fillMaxSize()
                         .padding(end = 24.dp)
                 }
-
+                val selectedOffset = ui.selectedOffset
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
                         modifier = listModifier,
-                        contentPadding = PaddingValues(vertical = 4.dp, horizontal = 8.dp)
-                            .let { PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = contentBottomPad) },
+                        contentPadding = PaddingValues(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 4.dp,
+                            bottom = contentBottomPad,
+                        ),
                     ) {
                         items(
                             count = ui.windowRowCount,
@@ -464,19 +442,26 @@ fun HexScreen(
                                 blockEpoch = ui.blockEpoch,
                             )
                             val rowOffset = globalRow * effectiveBytesPerRow
+                            val selectedColInRow = if (selectedOffset != null &&
+                                selectedOffset >= rowOffset &&
+                                selectedOffset < rowOffset + effectiveBytesPerRow
+                            ) {
+                                (selectedOffset - rowOffset).toInt()
+                            } else {
+                                -1
+                            }
                             HexRowItem(
                                 rowOffset = rowOffset,
                                 bytesPerRow = effectiveBytesPerRow,
                                 offsetDigits = ui.offsetDigits,
                                 rowData = rowData,
-                                selectedOffset = ui.selectedOffset,
+                                selectedColInRow = selectedColInRow,
                                 rowStyle = rowStyle,
                                 charWidthDp = charWidthDp,
                                 onSelectByte = vm::selectByte,
                             )
                         }
                     }
-
                     HexFastScrollbar(
                         listState = listState,
                         windowStartRow = ui.windowStartRow,
@@ -493,7 +478,6 @@ fun HexScreen(
             }
         }
     }
-
     if (goToOpen) {
         GoToOffsetDialog(
             fileSize = ui.fileSize,
@@ -505,14 +489,34 @@ fun HexScreen(
         )
     }
 }
-
+@Composable
+private fun HexSearchBarSlot(vm: HexViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val progressPct by vm.searchProgressPct.collectAsStateWithLifecycle()
+    if (ui.searchOpen && !ui.loading && !ui.readError && ui.fileSize > 0L) {
+        HexSearchBar(
+            hexMode = ui.searchHexMode,
+            query = ui.searchQuery,
+            searching = ui.searching,
+            progressPct = progressPct,
+            invalidInput = ui.searchInvalidInput,
+            hasLastMatch = ui.lastFoundOffset != null,
+            onModeChange = vm::setSearchMode,
+            onQueryChange = vm::updateSearchQuery,
+            onFind = { vm.find(next = false) },
+            onFindNext = { vm.find(next = true) },
+            onCancel = vm::cancelSearch,
+            onClose = vm::closeSearch,
+        )
+    }
+}
 @Composable
 private fun HexRowItem(
     rowOffset: Long,
     bytesPerRow: Int,
     offsetDigits: Int,
     rowData: com.fmanager.org.data.HexRow?,
-    selectedOffset: Long?,
+    selectedColInRow: Int,
     rowStyle: TextStyle,
     charWidthDp: Dp,
     onSelectByte: (Long) -> Unit,
@@ -521,17 +525,7 @@ private fun HexRowItem(
     val selectedFg = MaterialTheme.colorScheme.onPrimaryContainer
     val offsetColor = MaterialTheme.colorScheme.primary
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
-
     val offsetText = rowData?.offsetText ?: HexFormatter.formatOffset(rowOffset, offsetDigits)
-    val selectedIndexInRow = if (selectedOffset != null &&
-        selectedOffset >= rowOffset &&
-        selectedOffset < rowOffset + bytesPerRow
-    ) {
-        (selectedOffset - rowOffset).toInt()
-    } else {
-        -1
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -547,7 +541,6 @@ private fun HexRowItem(
             softWrap = false,
         )
         Spacer(Modifier.width(charWidthDp * 2))
-
         if (rowData == null) {
             Text(
                 text = "··",
@@ -562,7 +555,7 @@ private fun HexRowItem(
                     Spacer(Modifier.width(if (bytesPerRow == 16 && i == 8) charWidthDp * 2 else charWidthDp))
                 }
                 if (i < bytesCount) {
-                    val isSel = i == selectedIndexInRow
+                    val isSel = i == selectedColInRow
                     Text(
                         text = rowData.byteHexes[i],
                         style = rowStyle,
@@ -581,14 +574,13 @@ private fun HexRowItem(
                 }
             }
             Spacer(Modifier.width(charWidthDp * 2))
-
             val asciiAnnotated: AnnotatedString = remember(
                 rowData.asciiText,
-                selectedIndexInRow,
+                selectedColInRow,
                 selectedBg,
                 selectedFg,
             ) {
-                if (selectedIndexInRow !in rowData.asciiText.indices) {
+                if (selectedColInRow !in rowData.asciiText.indices) {
                     AnnotatedString(rowData.asciiText)
                 } else {
                     buildAnnotatedString {
@@ -599,8 +591,8 @@ private fun HexRowItem(
                                 color = selectedFg,
                                 fontWeight = FontWeight.Bold,
                             ),
-                            start = selectedIndexInRow,
-                            end = selectedIndexInRow + 1,
+                            start = selectedColInRow,
+                            end = selectedColInRow + 1,
                         )
                     }
                 }
@@ -615,7 +607,6 @@ private fun HexRowItem(
         }
     }
 }
-
 @Composable
 private fun HexFastScrollbar(
     listState: LazyListState,
@@ -628,11 +619,9 @@ private fun HexFastScrollbar(
     modifier: Modifier = Modifier,
 ) {
     if (totalRows <= 1L) return
-
     var trackHeightPx by remember { mutableIntStateOf(1) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-
     val listFraction by remember(listState, windowStartRow, totalRows) {
         derivedStateOf {
             val globalRow = windowStartRow + listState.firstVisibleItemIndex
@@ -641,14 +630,12 @@ private fun HexFastScrollbar(
                 .coerceIn(0f, 1f)
         }
     }
-
     val activeFraction = if (dragging) dragFraction else listFraction
     val thumbHeightDp = 44.dp
     val density = LocalDensity.current
     val thumbHeightPx = with(density) { thumbHeightDp.roundToPx() }
     val usableRangePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1)
     val thumbTopPx = (activeFraction * usableRangePx).roundToInt()
-
     Box(
         modifier = modifier
             .width(48.dp)
@@ -698,7 +685,6 @@ private fun HexFastScrollbar(
                 )
             }
         }
-
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -714,7 +700,6 @@ private fun HexFastScrollbar(
         )
     }
 }
-
 @Composable
 private fun HexSearchBar(
     hexMode: Boolean,
@@ -770,7 +755,6 @@ private fun HexSearchBar(
                     )
                 }
             }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -812,7 +796,6 @@ private fun HexSearchBar(
                     }
                 }
             }
-
             if (searching) {
                 LinearProgressIndicator(
                     progress = { (progressPct / 100f).coerceIn(0f, 1f) },
@@ -823,7 +806,6 @@ private fun HexSearchBar(
     }
     HorizontalDivider()
 }
-
 @Composable
 private fun ByteInspectorPanel(
     inspection: ByteInspection,
@@ -842,7 +824,6 @@ private fun ByteInspectorPanel(
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
     val offsetHex = HexFormatter.formatOffset(inspection.offset, offsetDigits)
     val offsetTitle = stringResource(R.string.hex_inspect_offset, offsetHex, inspection.offset)
-
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         tonalElevation = 4.dp,
@@ -898,7 +879,6 @@ private fun ByteInspectorPanel(
                     )
                 }
             }
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -922,7 +902,6 @@ private fun ByteInspectorPanel(
         }
     }
 }
-
 @Composable
 private fun InspectorPairRow(
     leftLabel: String,
@@ -939,7 +918,6 @@ private fun InspectorPairRow(
         InspectorCell(rightLabel, rightValue, onCopy, Modifier.weight(1f))
     }
 }
-
 @Composable
 private fun InspectorCell(
     label: String,
@@ -970,7 +948,6 @@ private fun InspectorCell(
         )
     }
 }
-
 @Composable
 private fun GoToOffsetDialog(
     fileSize: Long,
@@ -981,14 +958,12 @@ private fun GoToOffsetDialog(
     var input by rememberSaveable { mutableStateOf("") }
     var hexMode by rememberSaveable { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-
     val maxOffset = (fileSize - 1L).coerceAtLeast(0L)
     val maxHex = remember(maxOffset, offsetDigits) {
         HexFormatter.formatOffset(maxOffset, 1)
     }
     val errInvalid = stringResource(R.string.hex_offset_invalid)
     val errOutOfRange = stringResource(R.string.hex_offset_out_of_range, maxHex)
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.hex_goto_offset)) },
@@ -1047,7 +1022,6 @@ private fun GoToOffsetDialog(
         },
     )
 }
-
 private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     clipboard?.setPrimaryClip(ClipData.newPlainText("hex", text))

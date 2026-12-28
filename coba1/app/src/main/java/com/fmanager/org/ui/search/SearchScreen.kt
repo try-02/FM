@@ -1,5 +1,4 @@
 package com.fmanager.org.ui.search
-
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -11,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -34,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -104,9 +106,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-
 private val SEARCH_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
@@ -122,12 +122,10 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val locale = LocalLocale.current.platformLocale
     val scope = rememberCoroutineScope()
-
     val runSearch = {
         focusManager.clearFocus()
         vm.startSearch(locale)
     }
-
     BackHandler {
         if (ui.searching) {
             vm.stopSearch()
@@ -135,11 +133,9 @@ fun SearchScreen(
             onBack()
         }
     }
-
     val bottomInsets = WindowInsets.navigationBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -168,212 +164,225 @@ fun SearchScreen(
             )
         },
     ) { padding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize(),
         ) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+            val filterAreaMaxHeight = (maxHeight - 80.dp)
+                .coerceIn(48.dp, 420.dp)
+                .coerceAtMost(maxHeight * 0.6f)
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedTextField(
-                            value = ui.nameQuery,
-                            onValueChange = vm::updateNameQuery,
-                            placeholder = { Text(stringResource(R.string.search_name_hint)) },
-                            singleLine = true,
-                            isError = ui.invalidRegex,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { runSearch() }),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        if (ui.searching) {
-                            FilledTonalIconButton(
-                                onClick = vm::stopSearch,
-                                modifier = Modifier.size(48.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = ui.nameQuery,
+                                onValueChange = vm::updateNameQuery,
+                                placeholder = { Text(stringResource(R.string.search_name_hint)) },
+                                singleLine = true,
+                                isError = ui.invalidRegex,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { runSearch() }),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            if (ui.searching) {
+                                FilledTonalIconButton(
+                                    onClick = vm::stopSearch,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Stop,
+                                        contentDescription = stringResource(R.string.search_stop),
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = runSearch,
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = stringResource(R.string.search_start),
+                                    )
+                                }
+                            }
+                        }
+                        val scopeChipsContent = @Composable {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Stop,
-                                    contentDescription = stringResource(R.string.search_stop),
+                                val atRootScope = ui.scopeDir.absolutePath == FileRepository.storageRoot.absolutePath
+                                if (!atRootScope) {
+                                    FilterChip(
+                                        selected = !ui.useInternalRoot,
+                                        onClick = { vm.setUseInternalRoot(false) },
+                                        label = { Text(stringResource(R.string.search_scope_current)) },
+                                    )
+                                }
+                                FilterChip(
+                                    selected = atRootScope || ui.useInternalRoot,
+                                    onClick = { vm.setUseInternalRoot(true) },
+                                    label = { Text(stringResource(R.string.search_scope_internal)) },
+                                )
+                                FilterChip(
+                                    selected = ui.filtersExpanded || ui.hasActiveExtraFilters,
+                                    onClick = vm::toggleFiltersExpanded,
+                                    label = { Text(stringResource(R.string.search_filters)) },
+                                )
+                            }
+                        }
+                        if (ui.filtersExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = filterAreaMaxHeight)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                scopeChipsContent()
+                                SearchFilterPanel(
+                                    ui = ui,
+                                    onContentQueryChange = vm::updateContentQuery,
+                                    onNameModeChange = vm::setNameMode,
+                                    onToggleCase = vm::toggleCaseSensitive,
+                                    onTypeChange = vm::setTypeFilter,
+                                    onToggleHidden = vm::toggleIncludeHidden,
+                                    onMinSizeChange = vm::updateMinSizeKb,
+                                    onMaxSizeChange = vm::updateMaxSizeKb,
+                                    onClearFilters = vm::clearFilters,
+                                    onSubmit = runSearch,
                                 )
                             }
                         } else {
-                            Button(
-                                onClick = runSearch,
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier.height(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Search,
-                                    contentDescription = stringResource(R.string.search_start),
-                                )
-                            }
+                            scopeChipsContent()
                         }
                     }
-
+                }
+                HorizontalDivider()
+                if (ui.searching) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val atRootScope = ui.scopeDir.absolutePath == FileRepository.storageRoot.absolutePath
-                        if (!atRootScope) {
-                            FilterChip(
-                                selected = !ui.useInternalRoot,
-                                onClick = { vm.setUseInternalRoot(false) },
-                                label = { Text(stringResource(R.string.search_scope_current)) },
-                            )
-                        }
-                        FilterChip(
-                            selected = atRootScope || ui.useInternalRoot,
-                            onClick = { vm.setUseInternalRoot(true) },
-                            label = { Text(stringResource(R.string.search_scope_internal)) },
-                        )
-                        FilterChip(
-                            selected = ui.filtersExpanded || ui.hasActiveExtraFilters,
-                            onClick = vm::toggleFiltersExpanded,
-                            label = { Text(stringResource(R.string.search_filters)) },
-                        )
-                    }
-
-                    if (ui.filtersExpanded) {
-                        SearchFilterPanel(
-                            ui = ui,
-                            onContentQueryChange = vm::updateContentQuery,
-                            onNameModeChange = vm::setNameMode,
-                            onToggleCase = vm::toggleCaseSensitive,
-                            onTypeChange = vm::setTypeFilter,
-                            onToggleHidden = vm::toggleIncludeHidden,
-                            onMinSizeChange = vm::updateMinSizeKb,
-                            onMaxSizeChange = vm::updateMaxSizeKb,
-                            onClearFilters = vm::clearFilters,
-                            onSubmit = runSearch,
-                        )
-                    }
-                }
-            }
-            HorizontalDivider()
-
-            if (ui.searching) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.search_scanning, ui.scannedCount),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        if (ui.currentDirLabel.isNotEmpty()) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = ui.currentDirLabel,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = stringResource(R.string.search_scanning, ui.scannedCount),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            if (ui.currentDirLabel.isNotEmpty()) {
+                                Text(
+                                    text = ui.currentDirLabel,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        TextButton(onClick = vm::stopSearch) {
+                            Text(stringResource(R.string.search_stop))
+                        }
+                    }
+                } else if (ui.hasSearched && !ui.invalidRegex && !ui.invalidSize) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = pluralStringResource(
+                                R.plurals.search_result_count,
+                                ui.results.size,
+                                ui.results.size,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (ui.capped) {
+                            Text(
+                                text = stringResource(
+                                    R.string.search_result_capped,
+                                    FileSearchRepository.MAX_RESULTS,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
-                    TextButton(onClick = vm::stopSearch) {
-                        Text(stringResource(R.string.search_stop))
-                    }
                 }
-            } else if (ui.hasSearched && !ui.invalidRegex && !ui.invalidSize) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = pluralStringResource(
-                            R.plurals.search_result_count,
-                            ui.results.size,
-                            ui.results.size,
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                when {
+                    ui.invalidRegex -> SearchCenteredMessage(
+                        text = stringResource(R.string.search_invalid_regex),
+                        isError = true,
                     )
-                    if (ui.capped) {
-                        Text(
-                            text = stringResource(
-                                R.string.search_result_capped,
-                                FileSearchRepository.MAX_RESULTS,
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-
-            when {
-                ui.invalidRegex -> SearchCenteredMessage(
-                    text = stringResource(R.string.search_invalid_regex),
-                    isError = true,
-                )
-                ui.invalidSize -> SearchCenteredMessage(
-                    text = stringResource(R.string.search_invalid_size),
-                    isError = true,
-                )
-                !ui.hasSearched -> SearchCenteredMessage(stringResource(R.string.search_idle))
-                !ui.searching && ui.results.isEmpty() -> SearchCenteredMessage(stringResource(R.string.search_empty))
-                else -> LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .windowInsetsPadding(bottomInsets),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                ) {
-                    items(
-                        items = ui.results,
-                        key = { it.path },
-                        contentType = { it.isDir },
-                    ) { item ->
-                        SearchResultRow(
-                            item = item,
-                            onClick = {
-                                when {
-                                    item.isDir -> onOpenFolder(item.file)
-                                    ArchiveRegistry.isSupportedOnTap(item.name) ->
-                                        onOpenFileInArchive(item.file, false)
-                                    TextFileRepository.isKnownTextFile(item.name) ->
-                                        onOpenFileInEditor(item.file)
-                                    else -> scope.launch { openSearchItemWithSystem(context, item.file) }
-                                }
-                            },
-                            onShowInFolder = {
-                                val targetDir = if (item.isDir) item.file else item.file.parentFile
-                                if (targetDir != null) onOpenFolder(targetDir)
-                            },
-                            onEditText = { onOpenFileInEditor(item.file) },
-                            onOpenHex = { onOpenFileInHex(item.file) },
-                            onOpenArchive = { onOpenFileInArchive(item.file, true) },
-                            onOpenExternal = {
-                                scope.launch { openSearchItemWithSystem(context, item.file) }
-                            },
-                        )
+                    ui.invalidSize -> SearchCenteredMessage(
+                        text = stringResource(R.string.search_invalid_size),
+                        isError = true,
+                    )
+                    !ui.hasSearched -> SearchCenteredMessage(stringResource(R.string.search_idle))
+                    !ui.searching && ui.results.isEmpty() -> SearchCenteredMessage(stringResource(R.string.search_empty))
+                    else -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(bottomInsets),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                    ) {
+                        items(
+                            items = ui.results,
+                            key = { it.path },
+                            contentType = { it.isDir },
+                        ) { item ->
+                            SearchResultRow(
+                                item = item,
+                                onClick = {
+                                    when {
+                                        item.isDir -> onOpenFolder(item.file)
+                                        ArchiveRegistry.isSupportedOnTap(item.name) ->
+                                            onOpenFileInArchive(item.file, false)
+                                        TextFileRepository.isKnownTextFile(item.name) ->
+                                            onOpenFileInEditor(item.file)
+                                        else -> scope.launch { openSearchItemWithSystem(context, item.file) }
+                                    }
+                                },
+                                onShowInFolder = {
+                                    val targetDir = if (item.isDir) item.file else item.file.parentFile
+                                    if (targetDir != null) onOpenFolder(targetDir)
+                                },
+                                onEditText = { onOpenFileInEditor(item.file) },
+                                onOpenHex = { onOpenFileInHex(item.file) },
+                                onOpenArchive = { onOpenFileInArchive(item.file, true) },
+                                onOpenExternal = {
+                                    scope.launch { openSearchItemWithSystem(context, item.file) }
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
-
 @Composable
 private fun SearchFilterPanel(
     ui: SearchUi,
@@ -481,7 +490,6 @@ private fun SearchFilterPanel(
         }
     }
 }
-
 @Composable
 private fun SearchResultRow(
     item: SearchResultItem,
@@ -497,7 +505,6 @@ private fun SearchResultRow(
         val fmt = ArchiveFormat.detect(item.name, allowApk = true)
         fmt != null && ArchiveRegistry.engineFor(fmt) != null
     }
-
     ListItem(
         modifier = Modifier
             .fillMaxWidth()
@@ -591,7 +598,6 @@ private fun SearchResultRow(
         Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
-
 @Composable
 private fun SearchCenteredMessage(text: String, isError: Boolean = false) {
     Box(
@@ -607,14 +613,12 @@ private fun SearchCenteredMessage(text: String, isError: Boolean = false) {
         )
     }
 }
-
 private fun searchIconFor(item: SearchResultItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     ArchiveFormat.detect(item.name, allowApk = false) != null -> Icons.Filled.FolderZip
     item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in SEARCH_IMAGE_EXTS -> Icons.Filled.Image
     else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
-
 private suspend fun openSearchItemWithSystem(context: Context, file: File) {
     try {
         val appContext = context.applicationContext

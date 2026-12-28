@@ -52,7 +52,9 @@ import com.fmanager.org.data.StorageVolumeRepository
 import com.fmanager.org.data.TextFileRepository
 import com.fmanager.org.data.ThemeMode
 import com.fmanager.org.diag.Diagnostics
+import com.fmanager.org.ui.archive.ArchivePasswordDialog
 import com.fmanager.org.ui.archive.ArchiveScreen
+import com.fmanager.org.ui.archive.ArchiveUpdateResult
 import com.fmanager.org.ui.archive.ArchiveViewModel
 import com.fmanager.org.ui.browser.BrowserScreen
 import com.fmanager.org.ui.browser.BrowserViewModel
@@ -128,7 +130,7 @@ private fun AppRoot(container: AppContainer) {
         )
         val searchVm: SearchViewModel = viewModel(
             factory = viewModelFactory {
-                initializer { SearchViewModel(prefs) }
+                initializer { SearchViewModel(prefs, createSavedStateHandle()) }
             },
         )
         val editorVm: EditorViewModel = viewModel(
@@ -147,6 +149,7 @@ private fun AppRoot(container: AppContainer) {
                     ArchiveViewModel(
                         previewDir = File(appContext.cacheDir, "archive_preview"),
                         savedStateHandle = createSavedStateHandle(),
+                        activeArchivePathsProvider = { editorVm.activeArchivePreviewPaths() },
                     )
                 }
             },
@@ -251,6 +254,16 @@ private fun AppRoot(container: AppContainer) {
                 onBack = { screen = Screen.BROWSER },
             )
         }
+        val runExitSave: () -> Unit = {
+            editorVm.confirmExitSaveAndClose(
+                onUpdateArchive = { origin, tempFile ->
+                    val res = archiveVm.updateArchiveEntryForExit(origin, tempFile)
+                    if (res == ArchiveUpdateResult.Success) browserVm.load()
+                    res
+                },
+                onExitApproved = { activity?.finish() },
+            )
+        }
         editorUi.prompt?.let { prompt ->
             EditorPromptDialog(
                 prompt = prompt,
@@ -273,20 +286,54 @@ private fun AppRoot(container: AppContainer) {
                             editorVm.markArchiveUpdateSuccess(req.tabId, req.closeAfter)
                             browserVm.load()
                         },
+                        onPasswordRequired = { wrong, corrupt ->
+                            editorVm.markArchiveUpdatePasswordRequired(
+                                tabId = req.tabId,
+                                entryName = req.entryName,
+                                tempFile = req.tempFile,
+                                origin = req.origin,
+                                closeAfter = req.closeAfter,
+                                exitAfter = false,
+                                wrongPassword = wrong,
+                                mayBeCorrupt = corrupt,
+                            )
+                        },
+                        onBusy = editorVm::markArchiveUpdateBusy,
+                        onFailure = editorVm::markArchiveUpdateFailed,
+                    )
+                },
+                onConfirmArchiveUpdatePassword = { req, password ->
+                    val pwChars = password.toCharArray()
+                    archiveVm.updateArchiveEntry(
+                        origin = req.origin,
+                        tempFile = req.tempFile,
+                        passwordOverride = pwChars,
+                        onStarted = editorVm::markArchiveUpdateStarted,
+                        onSuccess = {
+                            editorVm.markArchiveUpdateSuccess(req.tabId, req.closeAfter)
+                            browserVm.load()
+                            if (req.exitAfter) {
+                                runExitSave()
+                            }
+                        },
+                        onPasswordRequired = { wrong, corrupt ->
+                            editorVm.markArchiveUpdatePasswordRequired(
+                                tabId = req.tabId,
+                                entryName = req.entryName,
+                                tempFile = req.tempFile,
+                                origin = req.origin,
+                                closeAfter = req.closeAfter,
+                                exitAfter = req.exitAfter,
+                                wrongPassword = wrong,
+                                mayBeCorrupt = corrupt,
+                            )
+                        },
+                        onBusy = editorVm::markArchiveUpdateBusy,
                         onFailure = editorVm::markArchiveUpdateFailed,
                     )
                 },
                 onConfirmArchiveTempOnly = editorVm::confirmArchiveTempOnly,
-                onExitSaveAndClose = {
-                    editorVm.confirmExitSaveAndClose(
-                        onUpdateArchive = { origin, tempFile ->
-                            val ok = archiveVm.updateArchiveEntryForExit(origin, tempFile)
-                            if (ok) browserVm.load()
-                            ok
-                        },
-                        onExitApproved = { activity?.finish() },
-                    )
-                },
+                onExitSaveAndClose = runExitSave,
                 onExitDiscardAndClose = {
                     editorVm.confirmExitDiscardAndClose { activity?.finish() }
                 },
@@ -326,6 +373,7 @@ private fun EditorPromptDialog(
     onCloseTabSave: (String) -> Unit,
     onCloseTabDiscard: (String) -> Unit,
     onConfirmArchiveUpdate: (EditorPrompt.UpdateArchiveConfirm) -> Unit,
+    onConfirmArchiveUpdatePassword: (EditorPrompt.ArchiveUpdatePasswordConfirm, String) -> Unit,
     onConfirmArchiveTempOnly: (String, Boolean) -> Unit,
     onExitSaveAndClose: () -> Unit,
     onExitDiscardAndClose: () -> Unit,
@@ -459,6 +507,12 @@ private fun EditorPromptDialog(
                     Text(stringResource(R.string.action_cancel))
                 }
             },
+        )
+        is EditorPrompt.ArchiveUpdatePasswordConfirm -> ArchivePasswordDialog(
+            wrongPassword = prompt.wrongPassword,
+            mayBeCorrupt = prompt.mayBeCorrupt,
+            onConfirm = { pw -> onConfirmArchiveUpdatePassword(prompt, pw) },
+            onDismiss = onDismiss,
         )
         is EditorPrompt.ExitAppConfirm -> {
             val hasDirty = prompt.dirtyNames.isNotEmpty()

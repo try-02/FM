@@ -1,5 +1,4 @@
 package com.fmanager.org.data.archive
-
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -15,6 +14,7 @@ import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
+import org.tukaani.xz.LZMA2Options
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -27,24 +27,15 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Date
 import java.util.Locale
-
-/**
- * Engine untuk arsip TAR (.tar, .tar.gz/.tgz, .tar.bz2/.tbz2, .tar.xz/.txz)
- * serta stream kompresi file tunggal (.gz, .bz2, .xz).
- * Mendukung list, ekstrak satu lintasan, dan pembaruan entri atomik via file sementara (.tmp).
- */
 class TarArchiveEngine(
     override val format: ArchiveFormat,
     private val maxEntries: Int = ArchiveGuard.DEFAULT_MAX_ENTRIES,
     private val maxTotalBytes: Long = ArchiveGuard.DEFAULT_MAX_TOTAL_BYTES,
     private val maxMemoryLimitKiBOverride: Int? = null,
 ) : ArchiveEngine {
-
     override val supportsWrite: Boolean = true
-
     private val isSingleStreamFormat: Boolean
         get() = format == ArchiveFormat.GZ || format == ArchiveFormat.BZ2 || format == ArchiveFormat.XZ
-
     override suspend fun list(
         archiveFile: File,
         password: CharArray?,
@@ -52,11 +43,9 @@ class TarArchiveEngine(
     ): List<ArchiveEntry> = withContext(Dispatchers.IO) {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
-
         try {
             if (isSingleStreamFormat) {
                 openCompressedInputStream(archiveFile).use {
-                    // Validasi header & batas memori XZ di awal.
                 }
                 val entryName = singleOutputName(archiveFile.name)
                 onProgress(1)
@@ -74,7 +63,6 @@ class TarArchiveEngine(
                     ),
                 )
             }
-
             openTarStream(archiveFile).use { tarIn ->
                 val result = ArrayList<ArchiveEntry>()
                 var count = 0
@@ -126,7 +114,6 @@ class TarArchiveEngine(
             throw ArchiveCorruptException(e.message ?: "Failed to read archive", e)
         }
     }
-
     override suspend fun extract(
         archiveFile: File,
         destDir: File,
@@ -137,7 +124,6 @@ class TarArchiveEngine(
     ): ArchiveExtractResult = withContext(Dispatchers.IO) {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
-
         val destRoot = destDir.toPath().toAbsolutePath().normalize()
         if (Files.isSymbolicLink(destRoot)) {
             throw ArchiveSecurityException("Destination directory is a symbolic link: $destRoot")
@@ -145,10 +131,8 @@ class TarArchiveEngine(
         if (!Files.isDirectory(destRoot, LinkOption.NOFOLLOW_LINKS)) {
             Files.createDirectories(destRoot)
         }
-
         val diskIndex = CaseInsensitiveDiskIndex()
         val buf = ByteArray(ArchiveGuard.IO_BUFFER_SIZE)
-
         try {
             if (isSingleStreamFormat) {
                 return@withContext extractSingleCompressed(
@@ -162,14 +146,14 @@ class TarArchiveEngine(
                     onConflict = onConflict,
                 )
             }
-
             var stickyAction: ConflictAction? = null
             var extractedFiles = 0
             var skipped = 0
             var inspectedCount = 0
+            var declaredTotalBytes = 0L
+            var initialSpaceChecked = false
             var writtenTotalBytes = 0L
             var lastSpaceCheckBytes = 0L
-
             openTarStream(archiveFile).use { tarIn ->
                 while (true) {
                     ctx.ensureActive()
@@ -180,20 +164,19 @@ class TarArchiveEngine(
                     if (selectedPaths != null && !ArchiveGuard.matchesSelection(norm, selectedPaths)) {
                         continue
                     }
-
                     inspectedCount++
+                    if (inspectedCount > maxEntries) {
+                        throw ArchiveLimitExceededException("Entry count $inspectedCount exceeds limit $maxEntries")
+                    }
                     val declaredEntrySize = if (entry.isDirectory) 0L else entry.size.coerceAtLeast(0L)
-                    ArchiveGuard.checkInitialLimitsAndSpace(
-                        destDir = destDir,
-                        entryCount = inspectedCount,
-                        declaredTotalBytes = declaredEntrySize,
-                        maxEntries = maxEntries,
-                        maxTotalBytes = maxTotalBytes,
-                    )
-
+                    declaredTotalBytes += declaredEntrySize
+                    if (declaredTotalBytes > maxTotalBytes) {
+                        throw ArchiveLimitExceededException(
+                            "Declared size $declaredTotalBytes exceeds limit $maxTotalBytes",
+                        )
+                    }
                     val isUnsafeLink = entry.isSymbolicLink || entry.isLink
                     val plannedTarget = ArchiveGuard.resolveSafeTarget(destRoot, raw, isUnsafeLink)
-
                     if (entry.isDirectory) {
                         ArchiveGuard.ensureSafeParentDirs(destRoot, plannedTarget, isDirectoryTarget = true, diskIndex)
                         onProgress(
@@ -207,11 +190,19 @@ class TarArchiveEngine(
                         )
                         continue
                     }
-
+                    if (!initialSpaceChecked && declaredEntrySize > 0L) {
+                        initialSpaceChecked = true
+                        ArchiveGuard.checkInitialLimitsAndSpace(
+                            destDir = destDir,
+                            entryCount = inspectedCount,
+                            declaredTotalBytes = declaredEntrySize,
+                            maxEntries = maxEntries,
+                            maxTotalBytes = maxTotalBytes,
+                        )
+                    }
                     ArchiveGuard.ensureSafeParentDirs(destRoot, plannedTarget, isDirectoryTarget = false, diskIndex)
                     val parent = plannedTarget.parent ?: destRoot
                     val targetName = plannedTarget.fileName.toString()
-
                     val conflictExisting = diskIndex.findIgnoreCase(parent, targetName)
                     val finalTarget: Path = if (conflictExisting != null) {
                         val isDirConflict = Files.isDirectory(conflictExisting, LinkOption.NOFOLLOW_LINKS)
@@ -245,7 +236,6 @@ class TarArchiveEngine(
                     } else {
                         plannedTarget
                     }
-
                     var created = false
                     try {
                         Files.newOutputStream(
@@ -305,7 +295,6 @@ class TarArchiveEngine(
                     }
                 }
             }
-
             ArchiveExtractResult(
                 extractedFiles = extractedFiles,
                 skippedCount = skipped,
@@ -323,7 +312,6 @@ class TarArchiveEngine(
             throw ArchiveCorruptException(e.message ?: "TAR extraction failed", e)
         }
     }
-
     override suspend fun updateEntry(
         archiveFile: File,
         normalizedEntryPath: String,
@@ -333,7 +321,6 @@ class TarArchiveEngine(
     ) = withContext(Dispatchers.IO) {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
-
         val parentDir = archiveFile.parentFile ?: throw IOException("No parent directory for archive")
         val targetNorm = ArchiveGuard.normalizeEntryPath(normalizedEntryPath)
         val needed = archiveFile.length().coerceAtLeast(0L) + updatedFile.length().coerceAtLeast(0L)
@@ -344,7 +331,6 @@ class TarArchiveEngine(
             maxEntries = maxEntries,
             maxTotalBytes = maxTotalBytes,
         )
-
         val tmp = Files.createTempFile(parentDir.toPath(), ".fmanager_upd_", ".tmp")
         val buf = ByteArray(ArchiveGuard.IO_BUFFER_SIZE)
         try {
@@ -423,7 +409,6 @@ class TarArchiveEngine(
                     throw ArchiveCorruptException("Entry not found in archive: $targetNorm")
                 }
             }
-
             ctx.ensureActive()
             ArchiveGuard.replaceFileAtomically(tmp, archiveFile.toPath())
         } catch (t: Throwable) {
@@ -439,7 +424,6 @@ class TarArchiveEngine(
             throw ArchiveCorruptException(t.message ?: "Failed to update TAR archive", t)
         }
     }
-
     private suspend fun extractSingleCompressed(
         archiveFile: File,
         destDir: File,
@@ -455,12 +439,10 @@ class TarArchiveEngine(
         if (selectedPaths != null && !ArchiveGuard.matchesSelection(outName, selectedPaths)) {
             return ArchiveExtractResult(extractedFiles = 0, skippedCount = 0, destinationDir = destDir)
         }
-
         val plannedTarget = ArchiveGuard.resolveSafeTarget(destRoot, outName, isSymlink = false)
         ArchiveGuard.ensureSafeParentDirs(destRoot, plannedTarget, isDirectoryTarget = false, diskIndex)
         val parent = plannedTarget.parent ?: destRoot
         val targetName = plannedTarget.fileName.toString()
-
         val conflictExisting = diskIndex.findIgnoreCase(parent, targetName)
         val finalTarget = if (conflictExisting != null) {
             val isDirConflict = Files.isDirectory(conflictExisting, LinkOption.NOFOLLOW_LINKS)
@@ -488,12 +470,10 @@ class TarArchiveEngine(
         } else {
             plannedTarget
         }
-
         ArchiveGuard.checkRemainingSpace(destDir)
         var writtenBytes = 0L
         var lastSpaceCheckBytes = 0L
         var created = false
-
         try {
             openCompressedInputStream(archiveFile).use { compIn ->
                 Files.newOutputStream(
@@ -544,7 +524,6 @@ class TarArchiveEngine(
             throw t
         }
     }
-
     private fun openTarStream(file: File): TarArchiveInputStream {
         val rawIn = BufferedInputStream(Files.newInputStream(file.toPath()), ArchiveGuard.IO_BUFFER_SIZE)
         val unwrapped: InputStream = try {
@@ -572,7 +551,6 @@ class TarArchiveEngine(
         }
         return TarArchiveInputStream(unwrapped)
     }
-
     private fun openTarOutputStream(file: File): TarArchiveOutputStream {
         val rawOut = BufferedOutputStream(Files.newOutputStream(file.toPath()), ArchiveGuard.IO_BUFFER_SIZE)
         val wrapped: OutputStream = try {
@@ -580,7 +558,7 @@ class TarArchiveEngine(
                 ArchiveFormat.TAR -> rawOut
                 ArchiveFormat.TAR_GZ -> GzipCompressorOutputStream(rawOut)
                 ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(rawOut)
-                ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(rawOut)
+                ArchiveFormat.TAR_XZ -> openXzOutputStream(rawOut)
                 else -> throw ArchiveUnsupportedFormatException(format)
             }
         } catch (t: Throwable) {
@@ -596,7 +574,6 @@ class TarArchiveEngine(
             setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
         }
     }
-
     private fun openCompressedInputStream(file: File): InputStream {
         val rawIn = BufferedInputStream(Files.newInputStream(file.toPath()), ArchiveGuard.IO_BUFFER_SIZE)
         return try {
@@ -622,14 +599,13 @@ class TarArchiveEngine(
             throw t
         }
     }
-
     private fun openCompressedOutputStream(file: File): OutputStream {
         val rawOut = BufferedOutputStream(Files.newOutputStream(file.toPath()), ArchiveGuard.IO_BUFFER_SIZE)
         return try {
             when (format) {
                 ArchiveFormat.GZ -> GzipCompressorOutputStream(rawOut)
                 ArchiveFormat.BZ2 -> BZip2CompressorOutputStream(rawOut)
-                ArchiveFormat.XZ -> XZCompressorOutputStream(rawOut)
+                ArchiveFormat.XZ -> openXzOutputStream(rawOut)
                 else -> throw ArchiveUnsupportedFormatException(format)
             }
         } catch (t: Throwable) {
@@ -641,7 +617,21 @@ class TarArchiveEngine(
             throw t
         }
     }
-
+    private fun openXzOutputStream(rawOut: OutputStream): XZCompressorOutputStream =
+        XZCompressorOutputStream.builder()
+            .setOutputStream(rawOut)
+            .setLzma2Options(chooseXzEncoderOptions())
+            .get()
+    private fun chooseXzEncoderOptions(): LZMA2Options {
+        val budgetKiB = maxMemoryLimitKiBOverride ?: ArchiveGuard.recommendedMemoryLimitKiB()
+        for (preset in MAX_SAFE_XZ_PRESET downTo MIN_XZ_PRESET) {
+            val opts = LZMA2Options(preset)
+            if (opts.encoderMemoryUsage <= budgetKiB) {
+                return opts
+            }
+        }
+        return LZMA2Options(MIN_XZ_PRESET)
+    }
     private fun singleOutputName(fileName: String): String {
         val lower = fileName.lowercase(Locale.ROOT)
         val ext = when (format) {
@@ -657,5 +647,9 @@ class TarArchiveEngine(
         }
         val norm = ArchiveGuard.normalizeEntryPath(stripped)
         return if (norm.isEmpty() || norm == "." || norm == "..") "extracted_file" else norm
+    }
+    private companion object {
+        const val MAX_SAFE_XZ_PRESET = 3
+        const val MIN_XZ_PRESET = 1
     }
 }
