@@ -30,6 +30,7 @@
     <string name="action_more">More</string>
     <string name="action_edit_as_text">Edit as text</string>
     <string name="action_open_hex">Open in Hex Viewer</string>
+    <string name="action_open_archive">Open as archive</string>
     <string name="action_open_with">Open with another app</string>
     <plurals name="clip_copy">
         <item quantity="one">%d item ready to copy</item>
@@ -194,6 +195,41 @@
     <string name="hex_close_inspector">Close inspector</string>
     <string name="hex_inspect_offset">Offset 0x%1$s (%2$d)</string>
     <string name="hex_missing_value">—</string>
+
+    <!-- Archive -->
+    <string name="archive_title">Archive</string>
+    <string name="archive_root">Archive</string>
+    <string name="archive_empty">Archive folder is empty</string>
+    <string name="archive_loading_entries">Reading archive entries (%d)…</string>
+    <string name="archive_extract_all">Extract all</string>
+    <string name="archive_extract_selected">Extract</string>
+    <string name="archive_extracting">Extracting %s</string>
+    <string name="archive_extract_title">Extract destination</string>
+    <string name="archive_extract_subfolder">Into subfolder \"%s\"</string>
+    <string name="archive_extract_here">Directly into current folder</string>
+    <string name="archive_extract_dest_hint">Destination folder path</string>
+    <string name="archive_password_title">Password required</string>
+    <string name="archive_password_hint">Archive password</string>
+    <string name="archive_password_wrong">Wrong password. Try again.</string>
+    <string name="archive_password_wrong_or_corrupt">Wrong password or archive file is corrupted.</string>
+    <string name="archive_password_show">Show password</string>
+    <string name="archive_conflict_title">File conflict</string>
+    <string name="archive_conflict_text">\"%1$s\" conflicts with existing \"%2$s\" (including case-only differences).</string>
+    <string name="archive_conflict_overwrite">Overwrite</string>
+    <string name="archive_conflict_skip">Skip</string>
+    <string name="archive_conflict_rename">Keep both (rename)</string>
+    <string name="archive_conflict_apply_all">Apply to all remaining conflicts</string>
+    <plurals name="archive_extracted_count">
+        <item quantity="one">Extracted %d item</item>
+        <item quantity="other">Extracted %d items</item>
+    </plurals>
+    <string name="archive_error_security">Blocked unsafe path or symbolic link inside archive</string>
+    <string name="archive_error_limit">Archive exceeds safe size or entry count limit</string>
+    <string name="archive_error_space">Not enough free storage space (%1$s needed, %2$s free)</string>
+    <string name="archive_error_memory">Archive requires too much memory to decompress</string>
+    <string name="archive_error_corrupt">Cannot read or extract archive</string>
+    <string name="archive_error_unsupported">Archive format is not supported in this build</string>
+    <string name="archive_preview_preparing">Preparing preview…</string>
 
     <!-- Settings -->
     <string name="settings_theme">Theme</string>

@@ -2,4 +2,6 @@
 <paths>
     <!-- Membagikan file penyimpanan eksternal ke app lain (misalnya viewer) -->
     <external-path name="storage_root" path="." />
+    <!-- Membagikan file pratinjau hasil ekstrak sementara dari dalam arsip -->
+    <cache-path name="archive_preview" path="archive_preview/" />
 </paths>

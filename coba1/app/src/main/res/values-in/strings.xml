@@ -29,6 +29,7 @@
     <string name="action_more">Lainnya</string>
     <string name="action_edit_as_text">Edit sebagai teks</string>
     <string name="action_open_hex">Buka di Hex Viewer</string>
+    <string name="action_open_archive">Buka sebagai arsip</string>
     <string name="action_open_with">Buka dengan app lain</string>
     <plurals name="clip_copy">
         <item quantity="other">%d item siap disalin</item>
@@ -186,6 +187,40 @@
     <string name="hex_close_inspector">Tutup inspektor</string>
     <string name="hex_inspect_offset">Offset 0x%1$s (%2$d)</string>
     <string name="hex_missing_value">—</string>
+
+    <!-- Archive -->
+    <string name="archive_title">Arsip</string>
+    <string name="archive_root">Arsip</string>
+    <string name="archive_empty">Folder arsip ini kosong</string>
+    <string name="archive_loading_entries">Membaca isi arsip (%d)…</string>
+    <string name="archive_extract_all">Ekstrak semua</string>
+    <string name="archive_extract_selected">Ekstrak</string>
+    <string name="archive_extracting">Mengekstrak %s</string>
+    <string name="archive_extract_title">Lokasi ekstrak</string>
+    <string name="archive_extract_subfolder">Ke folder baru \"%s\"</string>
+    <string name="archive_extract_here">Langsung di folder saat ini</string>
+    <string name="archive_extract_dest_hint">Path folder tujuan</string>
+    <string name="archive_password_title">Password dibutuhkan</string>
+    <string name="archive_password_hint">Password arsip</string>
+    <string name="archive_password_wrong">Password salah. Coba lagi.</string>
+    <string name="archive_password_wrong_or_corrupt">Password salah atau file arsip rusak.</string>
+    <string name="archive_password_show">Tampilkan password</string>
+    <string name="archive_conflict_title">Konflik nama file</string>
+    <string name="archive_conflict_text">\"%1$s\" bentrok dengan \"%2$s\" yang sudah ada (termasuk beda huruf besar/kecil).</string>
+    <string name="archive_conflict_overwrite">Timpa</string>
+    <string name="archive_conflict_skip">Lewati</string>
+    <string name="archive_conflict_rename">Simpan keduanya (ganti nama)</string>
+    <string name="archive_conflict_apply_all">Terapkan untuk semua konflik</string>
+    <plurals name="archive_extracted_count">
+        <item quantity="other">%d item diekstrak</item>
+    </plurals>
+    <string name="archive_error_security">Path tidak aman atau symlink di dalam arsip diblokir</string>
+    <string name="archive_error_limit">Arsip melebihi batas aman ukuran atau jumlah entri</string>
+    <string name="archive_error_space">Ruang penyimpanan tidak cukup (butuh %1$s, tersedia %2$s)</string>
+    <string name="archive_error_memory">Arsip membutuhkan memori terlalu besar untuk didekompresi</string>
+    <string name="archive_error_corrupt">Arsip tidak bisa dibaca atau diekstrak</string>
+    <string name="archive_error_unsupported">Format arsip ini belum didukung di versi ini</string>
+    <string name="archive_preview_preparing">Menyiapkan pratinjau…</string>
 
     <!-- Settings -->
     <string name="settings_theme">Tema</string>

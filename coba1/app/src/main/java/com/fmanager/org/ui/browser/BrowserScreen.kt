@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
@@ -115,6 +116,8 @@ import com.fmanager.org.R
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileRepository
 import com.fmanager.org.data.TextFileRepository
+import com.fmanager.org.data.archive.ArchiveFormat
+import com.fmanager.org.data.archive.ArchiveRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,6 +134,7 @@ fun BrowserScreen(
     onOpenEditor: () -> Unit,
     onOpenFileInEditor: (File) -> Unit,
     onOpenFileInHex: (File) -> Unit,
+    onOpenFileInArchive: (File, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -161,6 +165,12 @@ fun BrowserScreen(
         } else {
             null
         }
+    }
+    val canOpenSingleAsArchive = remember(selectedSingleFileItem) {
+        selectedSingleFileItem?.let { item ->
+            val fmt = ArchiveFormat.detect(item.name, allowApk = true)
+            fmt != null && ArchiveRegistry.engineFor(fmt) != null
+        } == true
     }
 
     var lastPath by rememberSaveable { mutableStateOf(ui.current.absolutePath) }
@@ -353,6 +363,7 @@ fun BrowserScreen(
                             SelectionBar(
                                 count = ui.selected.size,
                                 showFileMoreActions = selectedSingleFileItem != null,
+                                showOpenAsArchive = canOpenSingleAsArchive,
                                 onCopy = { vm.copySelection(move = false) },
                                 onMove = { vm.copySelection(move = true) },
                                 onRename = {
@@ -369,6 +380,12 @@ fun BrowserScreen(
                                     selectedSingleFileItem?.let { item ->
                                         vm.clearSelection()
                                         onOpenFileInHex(item.file)
+                                    }
+                                },
+                                onOpenAsArchive = {
+                                    selectedSingleFileItem?.let { item ->
+                                        vm.clearSelection()
+                                        onOpenFileInArchive(item.file, true)
                                     }
                                 },
                                 onOpenWithOther = {
@@ -423,6 +440,8 @@ fun BrowserScreen(
                                     when {
                                         selecting -> vm.toggleSelect(item)
                                         item.isDir -> vm.load(item.file)
+                                        ArchiveRegistry.isSupportedOnTap(item.name) ->
+                                            onOpenFileInArchive(item.file, false)
                                         TextFileRepository.isKnownTextFile(item.name) ->
                                             onOpenFileInEditor(item.file)
                                         else -> scope.launch { openWithSystem(context, item.file) }
@@ -674,12 +693,14 @@ private fun ClipboardBar(
 private fun SelectionBar(
     count: Int,
     showFileMoreActions: Boolean,
+    showOpenAsArchive: Boolean,
     onCopy: () -> Unit,
     onMove: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onEditAsText: () -> Unit,
     onOpenHex: () -> Unit,
+    onOpenAsArchive: () -> Unit,
     onOpenWithOther: () -> Unit,
     contentInsets: WindowInsets,
 ) {
@@ -715,6 +736,16 @@ private fun SelectionBar(
                         expanded = moreExpanded,
                         onDismissRequest = { moreExpanded = false },
                     ) {
+                        if (showOpenAsArchive) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_open_archive)) },
+                                leadingIcon = { Icon(Icons.Filled.FolderZip, contentDescription = null) },
+                                onClick = {
+                                    moreExpanded = false
+                                    onOpenAsArchive()
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_edit_as_text)) },
                             leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
@@ -859,6 +890,7 @@ private fun CenteredMessage(text: String) {
 
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
+    ArchiveFormat.detect(item.name, allowApk = false) != null -> Icons.Filled.FolderZip
     item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS -> Icons.Filled.Image
     else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }

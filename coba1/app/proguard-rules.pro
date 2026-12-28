@@ -1,3 +1,5 @@
+-dontwarn org.slf4j.**
+
 # Aturan R8 untuk model JSON TextMate (Gson/tm4e) dan engine regex Joni/JCodings.
 -keepattributes Signature, *Annotation*
 

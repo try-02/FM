@@ -51,6 +51,8 @@ import com.fmanager.org.data.AppContainer
 import com.fmanager.org.data.TextFileRepository
 import com.fmanager.org.data.ThemeMode
 import com.fmanager.org.diag.Diagnostics
+import com.fmanager.org.ui.archive.ArchiveScreen
+import com.fmanager.org.ui.archive.ArchiveViewModel
 import com.fmanager.org.ui.browser.BrowserScreen
 import com.fmanager.org.ui.browser.BrowserViewModel
 import com.fmanager.org.ui.diag.LogViewerDialog
@@ -64,6 +66,7 @@ import com.fmanager.org.ui.settings.SettingsScreen
 import com.fmanager.org.ui.theme.FileManagerTheme
 import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -102,7 +105,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { BROWSER, EDITOR, HEX, SETTINGS }
+private enum class Screen { BROWSER, EDITOR, HEX, ARCHIVE, SETTINGS }
 
 @Composable
 private fun AppRoot(container: AppContainer) {
@@ -137,6 +140,16 @@ private fun AppRoot(container: AppContainer) {
         val hexVm: HexViewModel = viewModel(
             factory = viewModelFactory {
                 initializer { HexViewModel(prefs, createSavedStateHandle()) }
+            },
+        )
+        val archiveVm: ArchiveViewModel = viewModel(
+            factory = viewModelFactory {
+                initializer {
+                    ArchiveViewModel(
+                        previewDir = File(appContext.cacheDir, "archive_preview"),
+                        savedStateHandle = createSavedStateHandle(),
+                    )
+                }
             },
         )
         val editorUi by editorVm.ui.collectAsStateWithLifecycle()
@@ -177,6 +190,10 @@ private fun AppRoot(container: AppContainer) {
                     hexVm.openFile(file)
                     screen = Screen.HEX
                 },
+                onOpenFileInArchive = { file, allowApk ->
+                    archiveVm.openArchive(file, allowApk = allowApk)
+                    screen = Screen.ARCHIVE
+                },
                 onOpenSettings = { screen = Screen.SETTINGS },
             )
             Screen.EDITOR -> EditorScreen(
@@ -186,6 +203,18 @@ private fun AppRoot(container: AppContainer) {
             )
             Screen.HEX -> HexScreen(
                 vm = hexVm,
+                onBack = { screen = Screen.BROWSER },
+            )
+            Screen.ARCHIVE -> ArchiveScreen(
+                vm = archiveVm,
+                onOpenPreviewText = { previewFile ->
+                    editorVm.openFile(previewFile) { screen = Screen.EDITOR }
+                },
+                onOpenPreviewHex = { previewFile ->
+                    hexVm.openFile(previewFile)
+                    screen = Screen.HEX
+                },
+                onExtractionCompleted = { browserVm.load() },
                 onBack = { screen = Screen.BROWSER },
             )
             Screen.SETTINGS -> SettingsScreen(
@@ -238,8 +267,8 @@ private fun AppRoot(container: AppContainer) {
 @Composable
 private fun EditorPromptDialog(
     prompt: EditorPrompt,
-    onOpenBinaryReadOnly: (java.io.File, Boolean) -> Unit,
-    onOpenInHex: (java.io.File) -> Unit,
+    onOpenBinaryReadOnly: (File, Boolean) -> Unit,
+    onOpenInHex: (File) -> Unit,
     onCloseTabSave: (String) -> Unit,
     onCloseTabDiscard: (String) -> Unit,
     onExitSaveAndClose: () -> Unit,
