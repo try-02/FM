@@ -153,6 +153,7 @@ object ArchiveRegistry {
         TarArchiveEngine(ArchiveFormat.GZ),
         TarArchiveEngine(ArchiveFormat.BZ2),
         TarArchiveEngine(ArchiveFormat.XZ),
+        RarArchiveEngine(),
     )
 
     fun engineFor(format: ArchiveFormat): ArchiveEngine? =

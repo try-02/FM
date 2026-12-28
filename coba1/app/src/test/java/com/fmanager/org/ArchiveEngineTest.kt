@@ -11,9 +11,14 @@ import com.fmanager.org.data.archive.ArchiveSecurityException
 import com.fmanager.org.data.archive.ArchiveTreeHelper
 import com.fmanager.org.data.archive.ArchiveWrongPasswordException
 import com.fmanager.org.data.archive.ConflictAction
+import com.fmanager.org.data.archive.RarArchiveEngine
 import com.fmanager.org.data.archive.SevenZArchiveEngine
 import com.fmanager.org.data.archive.TarArchiveEngine
 import com.fmanager.org.data.archive.ZipArchiveEngine
+import com.github.junrar.exception.CrcErrorException
+import com.github.junrar.exception.RarException
+import com.github.junrar.exception.UnsupportedRarEncryptedException
+import com.github.junrar.exception.WrongPasswordException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -35,12 +40,15 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.EmptyCoroutineContext
 
 class ArchiveEngineTest {
 
@@ -445,5 +453,186 @@ class ArchiveEngineTest {
         job.join()
         assertTrue(canceled)
         assertFalse(Files.exists(File(outCancel, "log.txt").toPath(), LinkOption.NOFOLLOW_LINKS))
+    }
+
+    // ---------- Tes Commit 3: RAR (junrar 8.1.2) ----------
+
+    @Test
+    fun rar_listExtractMultipleEntriesAndResolvesCaseConflict() = runBlocking {
+        val rarFile = temp.newFile("sample.rar")
+        rarFile.writeBytes(
+            buildStoredRar3(
+                listOf(
+                    "dir/hello.txt" to "halo-rar".toByteArray(Charsets.UTF_8),
+                    "Readme.txt" to "isi-rar".toByteArray(Charsets.UTF_8),
+                ),
+            ),
+        )
+
+        val engine = RarArchiveEngine()
+        val entries = engine.list(rarFile)
+        assertEquals(2, entries.size)
+        assertEquals(listOf("dir/hello.txt", "Readme.txt"), entries.map { it.normalizedPath })
+
+        val dest = temp.newFolder("rar_dest")
+        val existing = File(dest, "readme.txt").apply { writeText("lama") }
+
+        val res = engine.extract(
+            archiveFile = rarFile,
+            destDir = dest,
+            selectedPaths = null,
+            onConflict = { ArchiveConflictResolution(ConflictAction.RENAME) },
+        )
+        assertEquals(2, res.extractedFiles)
+        assertEquals("halo-rar", File(dest, "dir/hello.txt").readText())
+        assertEquals("lama", existing.readText())
+        assertEquals("isi-rar", File(dest, "Readme (1).txt").readText())
+    }
+
+    @Test
+    fun rar_blocksZipSlipAndBackslashTraversal() = runBlocking {
+        val badRar = temp.newFile("slip.rar")
+        badRar.writeBytes(
+            buildStoredRar3(
+                listOf("..\\outside.txt" to "bahaya".toByteArray(Charsets.UTF_8)),
+            ),
+        )
+        val engine = RarArchiveEngine()
+        val dest = File(temp.root, "out_rar_slip")
+        try {
+            engine.extract(badRar, dest, selectedPaths = null)
+            fail("Seharusnya menolak traversal backslash di dalam RAR")
+        } catch (_: ArchiveSecurityException) {
+            assertFalse(File(temp.root, "outside.txt").exists())
+        }
+    }
+
+    @Test
+    fun rar_cleansPartialOnCancelAndEnforcesLimit() = runBlocking {
+        val bigRar = temp.newFile("big.rar")
+        val payload = ByteArray(128 * 1024) { 0x42 }
+        bigRar.writeBytes(buildStoredRar3(listOf("large.bin" to payload)))
+
+        val tightEngine = RarArchiveEngine(maxTotalBytes = 1024L)
+        try {
+            tightEngine.extract(bigRar, File(temp.root, "out_rar_limit"), selectedPaths = null)
+            fail("Seharusnya menolak RAR yang melewati batas byte")
+        } catch (_: ArchiveLimitExceededException) {
+            // diharapkan
+        }
+
+        val cancelDest = File(temp.root, "out_rar_cancel")
+        val engine = RarArchiveEngine()
+        var canceled = false
+        val job = launch {
+            try {
+                engine.extract(
+                    archiveFile = bigRar,
+                    destDir = cancelDest,
+                    selectedPaths = null,
+                    onProgress = { p ->
+                        if (p.doneBytes > 0L) coroutineContext.cancel()
+                    },
+                )
+            } catch (e: CancellationException) {
+                canceled = true
+                throw e
+            }
+        }
+        job.join()
+
+        assertTrue(canceled)
+        assertFalse(Files.exists(File(cancelDest, "large.bin").toPath(), LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test
+    fun rar_mapsPasswordAndOutOfMemoryExceptionsCorrectly() {
+        val engine = RarArchiveEngine()
+        val ctx = EmptyCoroutineContext
+
+        assertTrue(
+            engine.mapRarThrowable(UnsupportedRarEncryptedException(), hadPassword = false, ctx = ctx)
+                is ArchivePasswordRequiredException,
+        )
+        assertTrue(
+            engine.mapRarThrowable(WrongPasswordException(), hadPassword = true, ctx = ctx)
+                is ArchiveWrongPasswordException,
+        )
+        assertTrue(
+            engine.mapRarThrowable(RarException(CrcErrorException()), hadPassword = true, ctx = ctx)
+                is ArchiveWrongPasswordException,
+        )
+        assertTrue(
+            engine.mapRarThrowable(RarException(OutOfMemoryError("heap")), hadPassword = false, ctx = ctx)
+                is ArchiveOutOfMemoryException,
+        )
+    }
+
+    private fun buildStoredRar3(entries: List<Pair<String, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        // MarkHeader (RAR3/RAR4)
+        out.write(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00))
+
+        // MainHeader (13 byte)
+        val main = ByteArray(13)
+        main[2] = 0x73
+        writeShortLE(main, 3, 0x0000)
+        writeShortLE(main, 5, 13)
+        val mainCrc = crc32(main, 2, main.size - 2) and 0xFFFF
+        writeShortLE(main, 0, mainCrc)
+        out.write(main)
+
+        // FileHeader (STORE 0x30) + payload
+        for ((name, data) in entries) {
+            val nameBytes = name.toByteArray(Charsets.US_ASCII)
+            val headSize = 32 + nameBytes.size
+            val hdr = ByteArray(headSize)
+            hdr[2] = 0x74
+            writeShortLE(hdr, 3, 0x8000) // LONG_BLOCK
+            writeShortLE(hdr, 5, headSize)
+            writeIntLE(hdr, 7, data.size) // packSize
+            writeIntLE(hdr, 11, data.size) // unpSize
+            hdr[15] = 0x02 // Win32
+            writeIntLE(hdr, 16, crc32(data, 0, data.size))
+            writeIntLE(hdr, 20, 0) // fileTime
+            hdr[24] = 29 // unpVer
+            hdr[25] = 0x30 // method STORE
+            writeShortLE(hdr, 26, nameBytes.size)
+            writeIntLE(hdr, 28, 0x20) // fileAttr
+            System.arraycopy(nameBytes, 0, hdr, 32, nameBytes.size)
+            val hdrCrc = crc32(hdr, 2, headSize - 2) and 0xFFFF
+            writeShortLE(hdr, 0, hdrCrc)
+            out.write(hdr)
+            out.write(data)
+        }
+
+        // EndArcHeader (7 byte, flags 0x4000)
+        val end = ByteArray(7)
+        end[2] = 0x7B
+        writeShortLE(end, 3, 0x4000)
+        writeShortLE(end, 5, 7)
+        val endCrc = crc32(end, 2, end.size - 2) and 0xFFFF
+        writeShortLE(end, 0, endCrc)
+        out.write(end)
+
+        return out.toByteArray()
+    }
+
+    private fun crc32(bytes: ByteArray, offset: Int, length: Int): Int {
+        val c = CRC32()
+        c.update(bytes, offset, length)
+        return c.value.toInt()
+    }
+
+    private fun writeShortLE(buf: ByteArray, pos: Int, value: Int) {
+        buf[pos] = (value and 0xFF).toByte()
+        buf[pos + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
+
+    private fun writeIntLE(buf: ByteArray, pos: Int, value: Int) {
+        buf[pos] = (value and 0xFF).toByte()
+        buf[pos + 1] = ((value ushr 8) and 0xFF).toByte()
+        buf[pos + 2] = ((value ushr 16) and 0xFF).toByte()
+        buf[pos + 3] = ((value ushr 24) and 0xFF).toByte()
     }
 }
