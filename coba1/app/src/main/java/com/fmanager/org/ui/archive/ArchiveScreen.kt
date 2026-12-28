@@ -108,6 +108,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.archive.ConflictAction
+import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -437,10 +438,17 @@ private fun ArchiveProgressSlot(vm: ArchiveViewModel, contentInsets: WindowInset
                             overflow = TextOverflow.Ellipsis,
                         )
                         val detail = buildString {
-                            if (p.totalEntries > 0) append("${p.doneEntries}/${p.totalEntries}")
+                            if (p.totalEntries > 0) {
+                                append("${p.doneEntries}/${p.totalEntries}")
+                            } else if (p.doneEntries > 0) {
+                                append("${p.doneEntries}")
+                            }
                             if (p.totalBytes > 0L) {
                                 if (isNotEmpty()) append(" • ")
-                                append("${com.fmanager.org.util.formatSize(p.doneBytes, locale)} / ${com.fmanager.org.util.formatSize(p.totalBytes, locale)}")
+                                append("${formatSize(p.doneBytes, locale)} / ${formatSize(p.totalBytes, locale)}")
+                            } else if (p.doneBytes > 0L) {
+                                if (isNotEmpty()) append(" • ")
+                                append(formatSize(p.doneBytes, locale))
                             }
                         }
                         if (detail.isNotEmpty()) {

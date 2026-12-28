@@ -1,13 +1,18 @@
 package com.fmanager.org
 
 import com.fmanager.org.data.archive.ArchiveConflictResolution
+import com.fmanager.org.data.archive.ArchiveEntry
+import com.fmanager.org.data.archive.ArchiveFormat
 import com.fmanager.org.data.archive.ArchiveGuard
 import com.fmanager.org.data.archive.ArchiveLimitExceededException
+import com.fmanager.org.data.archive.ArchiveOutOfMemoryException
 import com.fmanager.org.data.archive.ArchivePasswordRequiredException
 import com.fmanager.org.data.archive.ArchiveSecurityException
 import com.fmanager.org.data.archive.ArchiveTreeHelper
 import com.fmanager.org.data.archive.ArchiveWrongPasswordException
 import com.fmanager.org.data.archive.ConflictAction
+import com.fmanager.org.data.archive.SevenZArchiveEngine
+import com.fmanager.org.data.archive.TarArchiveEngine
 import com.fmanager.org.data.archive.ZipArchiveEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
@@ -16,6 +21,13 @@ import kotlinx.coroutines.runBlocking
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.EncryptionMethod
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
+import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,7 +51,6 @@ class ArchiveEngineTest {
     fun resolveSafeTarget_blocksZipSlipAndSiblingPrefixAttack() {
         val destRoot = temp.newFolder("dest").toPath().toAbsolutePath().normalize()
 
-        // Path traversal keluar folder tujuan
         try {
             ArchiveGuard.resolveSafeTarget(destRoot, "../../evil.txt", isSymlink = false)
             fail("Seharusnya menolak Zip Slip ../../")
@@ -47,11 +58,9 @@ class ArchiveEngineTest {
             // diharapkan
         }
 
-        // Prefix saudara (dest_evil bukan di dalam dest; String.startsWith bisa keliru tanpa Path.startsWith)
         val sibling = destRoot.parent.resolve("dest_evil")
         assertFalse(sibling.startsWith(destRoot))
 
-        // Backslash traversal ala Windows
         try {
             ArchiveGuard.resolveSafeTarget(destRoot, "..\\evil.txt", isSymlink = false)
             fail("Seharusnya menolak backslash traversal")
@@ -59,7 +68,6 @@ class ArchiveEngineTest {
             // diharapkan
         }
 
-        // Symlink harus ditolak
         try {
             ArchiveGuard.resolveSafeTarget(destRoot, "safe/link.txt", isSymlink = true)
             fail("Seharusnya menolak symlink")
@@ -73,7 +81,7 @@ class ArchiveEngineTest {
     }
 
     @Test
-    fun zipExtract_rejectsMaliciousZipSlipAndSymlinkEntry() = runBlocking {
+    fun zipExtract_rejectsMaliciousZipSlipEntry() = runBlocking {
         val badZip = temp.newFile("slip.zip")
         ZipOutputStream(FileOutputStream(badZip)).use { zos ->
             zos.putNextEntry(ZipEntry("../outside.txt"))
@@ -104,7 +112,6 @@ class ArchiveEngineTest {
         val conflictsSeen = mutableListOf<String>()
         val engine = ZipArchiveEngine()
 
-        // Pilih RENAME agar tidak menimpa readme.txt meski berbeda kapitalisasi.
         val res = engine.extract(
             archiveFile = zip,
             destDir = dest,
@@ -150,7 +157,8 @@ class ArchiveEngineTest {
         try {
             engine.extract(zipFile, dest2, selectedPaths = null, password = "salah".toCharArray())
             fail("Seharusnya menolak password salah")
-        } catch (_: ArchiveWrongPasswordException) {
+        } catch (e: ArchiveWrongPasswordException) {
+            assertFalse(e.mayBeCorrupt)
             assertFalse(File(dest2, "secret.txt").exists())
         }
 
@@ -170,7 +178,6 @@ class ArchiveEngineTest {
             zos.closeEntry()
         }
 
-        // Batas total byte lebih kecil dari payload -> tolak
         val tightEngine = ZipArchiveEngine(maxEntries = 100, maxTotalBytes = 1024L)
         try {
             tightEngine.extract(bigZip, File(temp.root, "out_limit"), selectedPaths = null)
@@ -179,7 +186,6 @@ class ArchiveEngineTest {
             // diharapkan
         }
 
-        // Batalkan di tengah penulisan -> file parsial harus dibersihkan
         val destCancel = File(temp.root, "out_cancel")
         val normalEngine = ZipArchiveEngine()
         var canceled = false
@@ -209,9 +215,9 @@ class ArchiveEngineTest {
     @Test
     fun archiveTreeHelper_synthesizesVirtualFoldersAndSortsFoldersFirst() {
         val entries = listOf(
-            com.fmanager.org.data.archive.ArchiveEntry("b.txt", "b.txt", "b.txt", false, 10, 5, 0, false, false),
-            com.fmanager.org.data.archive.ArchiveEntry("src/Main.kt", "src/Main.kt", "Main.kt", false, 20, 10, 0, false, false),
-            com.fmanager.org.data.archive.ArchiveEntry("a.txt", "a.txt", "a.txt", false, 5, 3, 0, false, false),
+            ArchiveEntry("b.txt", "b.txt", "b.txt", false, 10, 5, 0, false, false),
+            ArchiveEntry("src/Main.kt", "src/Main.kt", "Main.kt", false, 20, 10, 0, false, false),
+            ArchiveEntry("a.txt", "a.txt", "a.txt", false, 5, 3, 0, false, false),
         )
         val rootItems = ArchiveTreeHelper.listFolder(entries, "")
         assertEquals(listOf("src", "a.txt", "b.txt"), rootItems.map { it.name })
@@ -219,5 +225,224 @@ class ArchiveEngineTest {
 
         val srcItems = ArchiveTreeHelper.listFolder(entries, "src")
         assertEquals(listOf("Main.kt"), srcItems.map { it.name })
+    }
+
+    // ---------- Tes Commit 2: 7z & tar.* / gz / xz ----------
+
+    @Test
+    fun sevenZ_extractsMultipleSelectedInSinglePassAndRejectsZipSlipAndSymlink() = runBlocking {
+        val archive7z = File(temp.root, "bundle.7z")
+        SevenZOutputFile(archive7z).use { out7z ->
+            fun addText(name: String, text: String, windowsAttrs: Int? = null) {
+                val e = SevenZArchiveEntry().apply {
+                    this.name = name
+                    if (windowsAttrs != null) {
+                        hasWindowsAttributes = true
+                        windowsAttributes = windowsAttrs
+                    }
+                }
+                out7z.putArchiveEntry(e)
+                out7z.write(text.toByteArray(Charsets.UTF_8))
+                out7z.closeArchiveEntry()
+            }
+            addText("a/one.txt", "satu")
+            addText("skip.txt", "lewati")
+            addText("a/two.txt", "dua")
+            addText("bad_link.txt", "target", windowsAttrs = 0xA000 shl 16)
+        }
+
+        val engine = SevenZArchiveEngine()
+        val entries = engine.list(archive7z)
+        assertEquals(4, entries.size)
+        assertTrue(entries.first { it.name == "bad_link.txt" }.isSymlink)
+
+        val dest = File(temp.root, "out_7z")
+        val res = engine.extract(archive7z, dest, selectedPaths = setOf("a"))
+        assertEquals(2, res.extractedFiles)
+        assertEquals("satu", File(dest, "a/one.txt").readText())
+        assertEquals("dua", File(dest, "a/two.txt").readText())
+        assertFalse(File(dest, "skip.txt").exists())
+
+        try {
+            engine.extract(archive7z, File(temp.root, "out_7z_link"), selectedPaths = setOf("bad_link.txt"))
+            fail("Seharusnya menolak symlink di dalam 7z")
+        } catch (_: ArchiveSecurityException) {
+            // diharapkan
+        }
+    }
+
+    @Test
+    fun sevenZ_encryptedHandlesMissingWrongWithDualMessageAndRightPassword() = runBlocking {
+        val enc7z = File(temp.root, "secret.7z")
+        SevenZOutputFile(enc7z, "kunci7z".toCharArray()).use { out7z ->
+            val e = SevenZArchiveEntry().apply { name = "note.txt" }
+            out7z.putArchiveEntry(e)
+            out7z.write("rahasia-7z".toByteArray(Charsets.UTF_8))
+            out7z.closeArchiveEntry()
+        }
+
+        val engine = SevenZArchiveEngine()
+        try {
+            engine.list(enc7z, password = null)
+            fail("Seharusnya meminta password untuk header 7z terenkripsi")
+        } catch (_: ArchivePasswordRequiredException) {
+            // diharapkan
+        }
+
+        try {
+            engine.list(enc7z, password = "salah".toCharArray())
+            fail("Seharusnya melempar ArchiveWrongPasswordException")
+        } catch (e: ArchiveWrongPasswordException) {
+            assertTrue(e.mayBeCorrupt)
+        }
+
+        val listed = engine.list(enc7z, password = "kunci7z".toCharArray())
+        assertEquals(1, listed.size)
+        val dest = File(temp.root, "out_enc_7z")
+        val res = engine.extract(enc7z, dest, selectedPaths = null, password = "kunci7z".toCharArray())
+        assertEquals(1, res.extractedFiles)
+        assertEquals("rahasia-7z", File(dest, "note.txt").readText())
+    }
+
+    @Test
+    fun sevenZ_respectsMemoryLimit() = runBlocking {
+        val file7z = File(temp.root, "mem.7z")
+        SevenZOutputFile(file7z).use { out7z ->
+            val e = SevenZArchiveEntry().apply { name = "big.bin" }
+            out7z.putArchiveEntry(e)
+            out7z.write(ByteArray(32 * 1024) { 0x55 })
+            out7z.closeArchiveEntry()
+        }
+
+        // Batas 1 KiB memaksa MemoryLimitException -> ArchiveOutOfMemoryException
+        val tinyMemEngine = SevenZArchiveEngine(maxMemoryLimitKiBOverride = 1)
+        try {
+            tinyMemEngine.extract(file7z, File(temp.root, "out_mem"), selectedPaths = null)
+            fail("Seharusnya melempar ArchiveOutOfMemoryException")
+        } catch (_: ArchiveOutOfMemoryException) {
+            // diharapkan
+        }
+    }
+
+    @Test
+    fun tarGz_and_tarXz_listExtractAndBlockSymlinkAndHardlink() = runBlocking {
+        val tarGz = File(temp.root, "pkg.tar.gz")
+        TarArchiveOutputStream(GzipCompressorOutputStream(FileOutputStream(tarGz))).use { tos ->
+            tos.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+            val data = "isi-tar".toByteArray(Charsets.UTF_8)
+            val f1 = TarArchiveEntry("dir/file.txt").apply { size = data.size.toLong() }
+            tos.putArchiveEntry(f1)
+            tos.write(data)
+            tos.closeArchiveEntry()
+
+            val link = TarArchiveEntry("dir/sym", TarConstants.LF_SYMLINK).apply { linkName = "/etc/passwd" }
+            tos.putArchiveEntry(link)
+            tos.closeArchiveEntry()
+        }
+
+        val gzEngine = TarArchiveEngine(ArchiveFormat.TAR_GZ)
+        val entries = gzEngine.list(tarGz)
+        assertEquals(2, entries.size)
+        assertTrue(entries.first { it.name == "sym" }.isSymlink)
+
+        val outTarGz = File(temp.root, "out_targz")
+        val extracted = gzEngine.extract(tarGz, outTarGz, selectedPaths = setOf("dir/file.txt"))
+        assertEquals(1, extracted.extractedFiles)
+        assertEquals("isi-tar", File(outTarGz, "dir/file.txt").readText())
+
+        try {
+            gzEngine.extract(tarGz, File(temp.root, "out_targz_bad"), selectedPaths = null)
+            fail("Seharusnya menolak symlink TAR")
+        } catch (_: ArchiveSecurityException) {
+            // diharapkan
+        }
+
+        // Tes .tar.xz + penolakan hardlink
+        val tarXz = File(temp.root, "pkg.tar.xz")
+        TarArchiveOutputStream(XZCompressorOutputStream(FileOutputStream(tarXz))).use { tos ->
+            val hl = TarArchiveEntry("hard", TarConstants.LF_LINK).apply { linkName = "other" }
+            tos.putArchiveEntry(hl)
+            tos.closeArchiveEntry()
+        }
+        val xzEngine = TarArchiveEngine(ArchiveFormat.TAR_XZ)
+        try {
+            xzEngine.extract(tarXz, File(temp.root, "out_tarxz"), selectedPaths = null)
+            fail("Seharusnya menolak hardlink TAR")
+        } catch (_: ArchiveSecurityException) {
+            // diharapkan
+        }
+    }
+
+    @Test
+    fun tar_detectsCaseInsensitiveConflictAndResolvesSafely() = runBlocking {
+        val tarFile = File(temp.root, "case.tar")
+        TarArchiveOutputStream(FileOutputStream(tarFile)).use { tos ->
+            val b1 = "satu".toByteArray()
+            tos.putArchiveEntry(TarArchiveEntry("Notes.txt").apply { size = b1.size.toLong() })
+            tos.write(b1)
+            tos.closeArchiveEntry()
+        }
+        val dest = temp.newFolder("tar_case_dest")
+        val existing = File(dest, "notes.txt").apply { writeText("lama") }
+
+        val res = TarArchiveEngine(ArchiveFormat.TAR).extract(
+            archiveFile = tarFile,
+            destDir = dest,
+            selectedPaths = null,
+            onConflict = { ArchiveConflictResolution(ConflictAction.RENAME) },
+        )
+        assertEquals(1, res.extractedFiles)
+        assertEquals("lama", existing.readText())
+        assertEquals("satu", File(dest, "Notes (1).txt").readText())
+    }
+
+    @Test
+    fun singleXz_extractsCleanlyRespectsMemoryLimitAndCleansPartialOnCancel() = runBlocking {
+        val xzFile = File(temp.root, "log.txt.xz")
+        val payload = ByteArray(200 * 1024) { ('A'.code + (it % 26)).toByte() }
+        XZCompressorOutputStream(FileOutputStream(xzFile)).use { xos ->
+            xos.write(payload)
+        }
+
+        val engine = TarArchiveEngine(ArchiveFormat.XZ)
+        val list = engine.list(xzFile)
+        assertEquals(1, list.size)
+        assertEquals("log.txt", list[0].name)
+
+        val outOk = File(temp.root, "out_xz")
+        val res = engine.extract(xzFile, outOk, selectedPaths = null)
+        assertEquals(1, res.extractedFiles)
+        assertEquals(payload.size.toLong(), File(outOk, "log.txt").length())
+
+        // Tes memory limit pada XZ
+        val tinyEngine = TarArchiveEngine(ArchiveFormat.XZ, maxMemoryLimitKiBOverride = 1)
+        try {
+            tinyEngine.extract(xzFile, File(temp.root, "out_xz_mem"), selectedPaths = null)
+            fail("Seharusnya melempar ArchiveOutOfMemoryException pada XZ")
+        } catch (_: ArchiveOutOfMemoryException) {
+            // diharapkan
+        }
+
+        // Tes pembatalan & pembersihan file parsial
+        val outCancel = File(temp.root, "out_xz_cancel")
+        var canceled = false
+        val job = launch {
+            try {
+                engine.extract(
+                    archiveFile = xzFile,
+                    destDir = outCancel,
+                    selectedPaths = null,
+                    onProgress = { p ->
+                        if (p.doneBytes > 0L) coroutineContext.cancel()
+                    },
+                )
+            } catch (e: CancellationException) {
+                canceled = true
+                throw e
+            }
+        }
+        job.join()
+        assertTrue(canceled)
+        assertFalse(Files.exists(File(outCancel, "log.txt").toPath(), LinkOption.NOFOLLOW_LINKS))
     }
 }

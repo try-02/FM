@@ -145,6 +145,14 @@ interface ArchiveEngine {
 object ArchiveRegistry {
     private val engines = listOf(
         ZipArchiveEngine(),
+        SevenZArchiveEngine(),
+        TarArchiveEngine(ArchiveFormat.TAR),
+        TarArchiveEngine(ArchiveFormat.TAR_GZ),
+        TarArchiveEngine(ArchiveFormat.TAR_BZ2),
+        TarArchiveEngine(ArchiveFormat.TAR_XZ),
+        TarArchiveEngine(ArchiveFormat.GZ),
+        TarArchiveEngine(ArchiveFormat.BZ2),
+        TarArchiveEngine(ArchiveFormat.XZ),
     )
 
     fun engineFor(format: ArchiveFormat): ArchiveEngine? =
