@@ -427,13 +427,16 @@ class TarArchiveEngine(
         val unwrapped: InputStream = try {
             when (format) {
                 ArchiveFormat.TAR -> rawIn
-                ArchiveFormat.TAR_GZ -> GzipCompressorInputStream(rawIn, true)
+                ArchiveFormat.TAR_GZ -> GzipCompressorInputStream.builder()
+                    .setInputStream(rawIn)
+                    .setDecompressConcatenated(true)
+                    .get()
                 ArchiveFormat.TAR_BZ2 -> BZip2CompressorInputStream(rawIn, true)
-                ArchiveFormat.TAR_XZ -> XZCompressorInputStream(
-                    rawIn,
-                    true,
-                    maxMemoryLimitKiBOverride ?: ArchiveGuard.recommendedMemoryLimitKiB(),
-                )
+                ArchiveFormat.TAR_XZ -> XZCompressorInputStream.builder()
+                    .setInputStream(rawIn)
+                    .setDecompressConcatenated(true)
+                    .setMemoryLimitKiB(maxMemoryLimitKiBOverride ?: ArchiveGuard.recommendedMemoryLimitKiB())
+                    .get()
                 else -> throw ArchiveUnsupportedFormatException(format)
             }
         } catch (t: Throwable) {
@@ -451,13 +454,16 @@ class TarArchiveEngine(
         val rawIn = BufferedInputStream(Files.newInputStream(file.toPath()), ArchiveGuard.IO_BUFFER_SIZE)
         return try {
             when (format) {
-                ArchiveFormat.GZ -> GzipCompressorInputStream(rawIn, true)
+                ArchiveFormat.GZ -> GzipCompressorInputStream.builder()
+                    .setInputStream(rawIn)
+                    .setDecompressConcatenated(true)
+                    .get()
                 ArchiveFormat.BZ2 -> BZip2CompressorInputStream(rawIn, true)
-                ArchiveFormat.XZ -> XZCompressorInputStream(
-                    rawIn,
-                    true,
-                    maxMemoryLimitKiBOverride ?: ArchiveGuard.recommendedMemoryLimitKiB(),
-                )
+                ArchiveFormat.XZ -> XZCompressorInputStream.builder()
+                    .setInputStream(rawIn)
+                    .setDecompressConcatenated(true)
+                    .setMemoryLimitKiB(maxMemoryLimitKiBOverride ?: ArchiveGuard.recommendedMemoryLimitKiB())
+                    .get()
                 else -> throw ArchiveUnsupportedFormatException(format)
             }
         } catch (t: Throwable) {

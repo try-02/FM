@@ -282,26 +282,32 @@ class ArchiveEngineTest {
         }
 
         val engine = SevenZArchiveEngine()
+        // SevenZOutputFile menyimpan header tidak terenkripsi; daftar entri harus menandai isEncrypted = true.
+        val listed = engine.list(enc7z, password = null)
+        assertEquals(1, listed.size)
+        assertTrue(listed[0].isEncrypted)
+
+        val destNoPw = File(temp.root, "out_no_pw_7z")
         try {
-            engine.list(enc7z, password = null)
-            fail("Seharusnya meminta password untuk header 7z terenkripsi")
+            engine.extract(enc7z, destNoPw, selectedPaths = null, password = null)
+            fail("Seharusnya meminta password saat ekstrak 7z terenkripsi")
         } catch (_: ArchivePasswordRequiredException) {
             // diharapkan
         }
 
+        val destWrongPw = File(temp.root, "out_wrong_pw_7z")
         try {
-            engine.list(enc7z, password = "salah".toCharArray())
+            engine.extract(enc7z, destWrongPw, selectedPaths = null, password = "salah".toCharArray())
             fail("Seharusnya melempar ArchiveWrongPasswordException")
         } catch (e: ArchiveWrongPasswordException) {
             assertTrue(e.mayBeCorrupt)
+            assertFalse(File(destWrongPw, "note.txt").exists())
         }
 
-        val listed = engine.list(enc7z, password = "kunci7z".toCharArray())
-        assertEquals(1, listed.size)
-        val dest = File(temp.root, "out_enc_7z")
-        val res = engine.extract(enc7z, dest, selectedPaths = null, password = "kunci7z".toCharArray())
+        val destOk = File(temp.root, "out_enc_7z")
+        val res = engine.extract(enc7z, destOk, selectedPaths = null, password = "kunci7z".toCharArray())
         assertEquals(1, res.extractedFiles)
-        assertEquals("rahasia-7z", File(dest, "note.txt").readText())
+        assertEquals("rahasia-7z", File(destOk, "note.txt").readText())
     }
 
     @Test
@@ -314,7 +320,6 @@ class ArchiveEngineTest {
             out7z.closeArchiveEntry()
         }
 
-        // Batas 1 KiB memaksa MemoryLimitException -> ArchiveOutOfMemoryException
         val tinyMemEngine = SevenZArchiveEngine(maxMemoryLimitKiBOverride = 1)
         try {
             tinyMemEngine.extract(file7z, File(temp.root, "out_mem"), selectedPaths = null)
@@ -357,7 +362,6 @@ class ArchiveEngineTest {
             // diharapkan
         }
 
-        // Tes .tar.xz + penolakan hardlink
         val tarXz = File(temp.root, "pkg.tar.xz")
         TarArchiveOutputStream(XZCompressorOutputStream(FileOutputStream(tarXz))).use { tos ->
             val hl = TarArchiveEntry("hard", TarConstants.LF_LINK).apply { linkName = "other" }
@@ -414,7 +418,6 @@ class ArchiveEngineTest {
         assertEquals(1, res.extractedFiles)
         assertEquals(payload.size.toLong(), File(outOk, "log.txt").length())
 
-        // Tes memory limit pada XZ
         val tinyEngine = TarArchiveEngine(ArchiveFormat.XZ, maxMemoryLimitKiBOverride = 1)
         try {
             tinyEngine.extract(xzFile, File(temp.root, "out_xz_mem"), selectedPaths = null)
@@ -423,7 +426,6 @@ class ArchiveEngineTest {
             // diharapkan
         }
 
-        // Tes pembatalan & pembersihan file parsial
         val outCancel = File(temp.root, "out_xz_cancel")
         var canceled = false
         val job = launch {
