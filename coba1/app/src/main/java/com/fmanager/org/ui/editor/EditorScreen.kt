@@ -139,17 +139,18 @@ fun EditorScreen(
     val view = LocalView.current
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val hideKeyboard = {
+    val hideKeyboard: () -> Unit = {
         controller.hideKeyboard()
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         val imm = view.context.getSystemService(InputMethodManager::class.java)
-        view.windowToken?.let { token ->
+        val token = view.windowToken
+        if (token != null) {
             imm?.hideSoftInputFromWindow(token, 0)
         }
     }
 
-    val exitEditor = {
+    val exitEditor: () -> Unit = {
         controller.flush()
         hideKeyboard()
         onBackToBrowser()
@@ -157,13 +158,7 @@ fun EditorScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            controller.hideKeyboard()
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-            val imm = view.context.getSystemService(InputMethodManager::class.java)
-            view.windowToken?.let { token ->
-                imm?.hideSoftInputFromWindow(token, 0)
-            }
+            hideKeyboard()
         }
     }
 
