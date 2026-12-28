@@ -23,6 +23,7 @@ android {
         targetSdk = 36 // minimum Google Play untuk submit baru (31 Agustus 2026)
         versionCode = buildNumber
         versionName = "0.1.0-$buildNumber"
+        resConfigs("in", "en")
     }
 
     signingConfigs {
@@ -33,6 +34,8 @@ android {
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
+                enableV1Signing = false
+                enableV2Signing = true
             }
         }
     }
