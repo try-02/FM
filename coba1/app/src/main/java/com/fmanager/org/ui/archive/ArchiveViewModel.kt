@@ -9,7 +9,6 @@ import com.fmanager.org.R
 import com.fmanager.org.data.TextFileRepository
 import com.fmanager.org.data.archive.ArchiveConflict
 import com.fmanager.org.data.archive.ArchiveConflictResolution
-import com.fmanager.org.data.archive.ArchiveDisplayItem
 import com.fmanager.org.data.archive.ArchiveEntry
 import com.fmanager.org.data.archive.ArchiveFormat
 import com.fmanager.org.data.archive.ArchiveInsufficientSpaceException
@@ -76,7 +75,13 @@ sealed interface ArchivePrompt {
 }
 
 sealed interface ArchiveEvent {
-    data class Snack(@param:StringRes val textRes: Int, val arg1: String? = null, val arg2: String? = null) : ArchiveEvent
+    data class Snack(
+        @param:StringRes val textRes: Int,
+        val arg1: String? = null,
+        val arg2: String? = null,
+        val detail: String? = null,
+    ) : ArchiveEvent
+
     data class Extracted(val count: Int) : ArchiveEvent
     data class PreviewReady(val file: File, val target: PreviewTarget) : ArchiveEvent
 }
@@ -96,6 +101,7 @@ data class ArchiveUi(
     val loadingEntriesCount: Int = 0,
     val readError: Boolean = false,
     val errorTextRes: Int? = null,
+    val errorDetail: String? = null,
     val previewLoading: Boolean = false,
     val selected: Set<String> = emptySet(),
     val prompt: ArchivePrompt? = null,
@@ -176,6 +182,23 @@ class ArchiveViewModel(
         loadEntries(file, format, initialFolder)
     }
 
+    /** Membuka arsip dan langsung menampilkan dialog tujuan ekstrak (dipicu dari Browser). */
+    fun openArchiveAndExtract(file: File, allowApk: Boolean = false) {
+        openArchive(file, allowApk = allowApk, initialFolder = "")
+        val parent = file.parentFile?.absolutePath ?: return
+        val base = archiveBaseName(file.name)
+        _ui.update {
+            it.copy(
+                prompt = ArchivePrompt.ExtractDestination(
+                    archiveName = file.name,
+                    parentDir = parent,
+                    subfolderName = base,
+                    selectedPaths = null,
+                ),
+            )
+        }
+    }
+
     fun retry() {
         val file = _ui.value.archiveFile ?: return
         val fmt = _ui.value.format ?: return
@@ -193,7 +216,15 @@ class ArchiveViewModel(
     private fun loadEntries(file: File, format: ArchiveFormat, folder: String) {
         val engine = ArchiveRegistry.engineFor(format) ?: return
         listJob?.cancel()
-        _ui.update { it.copy(loading = true, loadingEntriesCount = 0, readError = false, errorTextRes = null) }
+        _ui.update {
+            it.copy(
+                loading = true,
+                loadingEntriesCount = 0,
+                readError = false,
+                errorTextRes = null,
+                errorDetail = null,
+            )
+        }
 
         listJob = viewModelScope.launch {
             try {
@@ -236,7 +267,14 @@ class ArchiveViewModel(
                 }
             } catch (e: Throwable) {
                 val res = mapErrorStringRes(e)
-                _ui.update { it.copy(loading = false, readError = true, errorTextRes = res) }
+                _ui.update {
+                    it.copy(
+                        loading = false,
+                        readError = true,
+                        errorTextRes = res,
+                        errorDetail = formatErrorDetail(e),
+                    )
+                }
             }
         }
     }
@@ -413,7 +451,7 @@ class ArchiveViewModel(
                     ),
                 )
             } catch (e: Throwable) {
-                _events.trySend(ArchiveEvent.Snack(mapErrorStringRes(e)))
+                _events.trySend(ArchiveEvent.Snack(mapErrorStringRes(e), detail = formatErrorDetail(e)))
             } finally {
                 cancelPendingConflict()
                 _opActive.value = false
@@ -467,7 +505,7 @@ class ArchiveViewModel(
                 if (exists) {
                     _events.trySend(ArchiveEvent.PreviewReady(extractedFile, resolvedTarget))
                 } else {
-                    _events.trySend(ArchiveEvent.Snack(R.string.archive_error_corrupt))
+                    _events.trySend(ArchiveEvent.Snack(R.string.archive_error_corrupt, detail = item.path))
                 }
             } catch (e: CancellationException) {
                 _ui.update { it.copy(previewLoading = false) }
@@ -491,7 +529,7 @@ class ArchiveViewModel(
                 }
             } catch (e: Throwable) {
                 _ui.update { it.copy(previewLoading = false) }
-                _events.trySend(ArchiveEvent.Snack(mapErrorStringRes(e)))
+                _events.trySend(ArchiveEvent.Snack(mapErrorStringRes(e), detail = formatErrorDetail(e)))
             }
         }
     }
@@ -554,6 +592,13 @@ class ArchiveViewModel(
         is OutOfMemoryError -> R.string.archive_error_memory
         is ArchiveUnsupportedFormatException -> R.string.archive_error_unsupported
         else -> R.string.archive_error_corrupt
+    }
+
+    private fun formatErrorDetail(t: Throwable): String {
+        val root = t.cause ?: t
+        val type = root::class.java.simpleName.ifEmpty { "Error" }
+        val msg = root.message?.trim()?.take(120).orEmpty()
+        return if (msg.isNotEmpty()) "$type: $msg" else type
     }
 
     private fun setCachedPassword(pw: CharArray?) {

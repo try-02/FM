@@ -215,6 +215,10 @@ private fun AppRoot(container: AppContainer) {
                     archiveVm.openArchive(file, allowApk = allowApk)
                     screen = Screen.ARCHIVE
                 },
+                onExtractArchive = { file, allowApk ->
+                    archiveVm.openArchiveAndExtract(file, allowApk = allowApk)
+                    screen = Screen.ARCHIVE
+                },
                 onOpenSettings = { screen = Screen.SETTINGS },
             )
             Screen.SEARCH -> SearchScreen(

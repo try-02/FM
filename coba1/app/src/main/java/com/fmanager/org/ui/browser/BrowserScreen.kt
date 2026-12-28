@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
@@ -142,6 +143,7 @@ fun BrowserScreen(
     onOpenFileInEditor: (File) -> Unit,
     onOpenFileInHex: (File) -> Unit,
     onOpenFileInArchive: (File, Boolean) -> Unit,
+    onExtractArchive: (File, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -460,6 +462,12 @@ fun BrowserScreen(
                                     selectedSingleFileItem?.let { item ->
                                         vm.clearSelection()
                                         onOpenFileInArchive(item.file, true)
+                                    }
+                                },
+                                onExtractArchive = {
+                                    selectedSingleFileItem?.let { item ->
+                                        vm.clearSelection()
+                                        onExtractArchive(item.file, true)
                                     }
                                 },
                                 onOpenWithOther = {
@@ -798,6 +806,7 @@ private fun SelectionBar(
     onEditAsText: () -> Unit,
     onOpenHex: () -> Unit,
     onOpenAsArchive: () -> Unit,
+    onExtractArchive: () -> Unit,
     onOpenWithOther: () -> Unit,
     contentInsets: WindowInsets,
 ) {
@@ -840,6 +849,14 @@ private fun SelectionBar(
                                 onClick = {
                                     moreExpanded = false
                                     onOpenAsArchive()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.archive_extract_selected)) },
+                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                onClick = {
+                                    moreExpanded = false
+                                    onExtractArchive()
                                 },
                             )
                         }

@@ -157,7 +157,7 @@ fun ArchiveScreen(
         vm.events.collect { event ->
             when (event) {
                 is ArchiveEvent.Snack -> {
-                    val msg = when {
+                    val base = when {
                         event.arg1 != null && event.arg2 != null ->
                             resources.getString(event.textRes, event.arg1, event.arg2)
                         event.arg1 != null ->
@@ -165,7 +165,11 @@ fun ArchiveScreen(
                         else ->
                             resources.getString(event.textRes)
                     }
-                    snackbar.showSnackbar(message = msg, duration = SnackbarDuration.Short)
+                    val msg = if (!event.detail.isNullOrBlank()) "$base\n${event.detail}" else base
+                    snackbar.showSnackbar(
+                        message = msg,
+                        duration = if (!event.detail.isNullOrBlank()) SnackbarDuration.Long else SnackbarDuration.Short,
+                    )
                 }
                 is ArchiveEvent.Extracted -> {
                     onExtractionCompleted()
@@ -346,6 +350,16 @@ fun ArchiveScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
+                    if (!ui.errorDetail.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = ui.errorDetail,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = vm::retry) {
                         Text(stringResource(R.string.hex_retry))

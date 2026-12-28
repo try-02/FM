@@ -178,6 +178,23 @@ object ArchiveGuard {
     const val SPACE_CHECK_INTERVAL_BYTES = 16L * 1024 * 1024
     const val IO_BUFFER_SIZE = 64 * 1024
 
+    /**
+     * Penyedia ruang kosong yang dapat diganti pada runtime Android (StatFs) agar tidak gagal
+     * akibat SecurityException dari Files.getFileStore() pada Android 16.
+     */
+    @Volatile
+    var freeSpaceProvider: (Path) -> Long = { path ->
+        try {
+            Files.getFileStore(path).usableSpace
+        } catch (_: IOException) {
+            -1L
+        } catch (_: SecurityException) {
+            -1L
+        } catch (_: UnsupportedOperationException) {
+            -1L
+        }
+    }
+
     fun normalizeEntryPath(rawPath: String): String {
         val normalizedSlashes = rawPath.replace('\\', '/').trim('/')
         val segments = normalizedSlashes.split('/').filter { it.isNotEmpty() && it != "." }
@@ -314,8 +331,8 @@ object ArchiveGuard {
         }
         val existing = cur ?: return -1L
         return try {
-            Files.getFileStore(existing).usableSpace
-        } catch (_: IOException) {
+            freeSpaceProvider(existing)
+        } catch (_: Exception) {
             -1L
         }
     }
