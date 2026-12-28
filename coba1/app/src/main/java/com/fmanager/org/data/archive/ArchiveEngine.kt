@@ -307,7 +307,7 @@ object ArchiveGuard {
         return try {
             Files.getFileStore(existing).usableSpace
         } catch (_: IOException) {
-            existing.toFile().usableSpace
+            -1L
         }
     }
 

@@ -62,10 +62,6 @@ android {
         compose = true
         buildConfig = true // AGP 9 tidak lagi mengaktifkan BuildConfig secara default.
     }
-
-    lint {
-        textReport = true // laporan teks, mudah disalin ke chatbot
-    }
 }
 
 composeCompiler {

@@ -160,7 +160,13 @@ class HexViewModel(
         openJob = viewModelScope.launch {
             try {
                 if (oldSource != null) {
-                    withContext(Dispatchers.IO) { runCatching { oldSource.close() } }
+                    withContext(Dispatchers.IO) {
+                        try {
+                            oldSource.close()
+                        } catch (_: IOException) {
+                            // Abaikan error tutup sumber lama saat berpindah file.
+                        }
+                    }
                 }
                 val raw = FileChannelByteSource.open(file)
                 val cached = CachedByteSource(raw)
@@ -616,7 +622,11 @@ class HexViewModel(
         if (toClose != null) {
             // Tutup FileChannel di thread IO tanpa GlobalScope agar bebas StrictMode di main thread.
             Dispatchers.IO.asExecutor().execute {
-                runCatching { toClose.close() }
+                try {
+                    toClose.close()
+                } catch (_: IOException) {
+                    // Abaikan error saat pelepasan FileChannel.
+                }
             }
         }
     }
