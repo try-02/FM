@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -131,6 +132,7 @@ private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
 fun BrowserScreen(
     vm: BrowserViewModel,
     openEditorTabCount: Int,
+    onOpenSearch: (File) -> Unit,
     onOpenEditor: () -> Unit,
     onOpenFileInEditor: (File) -> Unit,
     onOpenFileInHex: (File) -> Unit,
@@ -244,6 +246,16 @@ fun BrowserScreen(
                 )
                 SectionLabel(stringResource(R.string.drawer_tools))
                 NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.search_title)) },
+                    icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenSearch(ui.current)
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                NavigationDrawerItem(
                     label = { Text(stringResource(R.string.editor_title)) },
                     icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                     badge = {
@@ -328,6 +340,9 @@ fun BrowserScreen(
                             }
                         },
                         actions = {
+                            IconButton(onClick = { onOpenSearch(ui.current) }) {
+                                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search_title))
+                            }
                             IconButton(onClick = { vm.load() }) {
                                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.top_refresh))
                             }

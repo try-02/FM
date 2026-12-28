@@ -62,6 +62,8 @@ import com.fmanager.org.ui.editor.EditorViewModel
 import com.fmanager.org.ui.hex.HexScreen
 import com.fmanager.org.ui.hex.HexViewModel
 import com.fmanager.org.ui.permission.PermissionGate
+import com.fmanager.org.ui.search.SearchScreen
+import com.fmanager.org.ui.search.SearchViewModel
 import com.fmanager.org.ui.settings.SettingsScreen
 import com.fmanager.org.ui.theme.FileManagerTheme
 import com.fmanager.org.util.formatSize
@@ -105,7 +107,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { BROWSER, EDITOR, HEX, ARCHIVE, SETTINGS }
+private enum class Screen { BROWSER, SEARCH, EDITOR, HEX, ARCHIVE, SETTINGS }
 
 @Composable
 private fun AppRoot(container: AppContainer) {
@@ -130,6 +132,11 @@ private fun AppRoot(container: AppContainer) {
         val browserVm: BrowserViewModel = viewModel(
             factory = viewModelFactory {
                 initializer { BrowserViewModel(prefs, createSavedStateHandle()) }
+            },
+        )
+        val searchVm: SearchViewModel = viewModel(
+            factory = viewModelFactory {
+                initializer { SearchViewModel(prefs) }
             },
         )
         val editorVm: EditorViewModel = viewModel(
@@ -182,6 +189,10 @@ private fun AppRoot(container: AppContainer) {
             Screen.BROWSER -> BrowserScreen(
                 vm = browserVm,
                 openEditorTabCount = editorUi.tabs.size,
+                onOpenSearch = { currentDir ->
+                    searchVm.prepareForFolder(currentDir)
+                    screen = Screen.SEARCH
+                },
                 onOpenEditor = { screen = Screen.EDITOR },
                 onOpenFileInEditor = { file ->
                     editorVm.openFile(file) { screen = Screen.EDITOR }
@@ -195,6 +206,25 @@ private fun AppRoot(container: AppContainer) {
                     screen = Screen.ARCHIVE
                 },
                 onOpenSettings = { screen = Screen.SETTINGS },
+            )
+            Screen.SEARCH -> SearchScreen(
+                vm = searchVm,
+                onOpenFolder = { dir ->
+                    browserVm.load(dir)
+                    screen = Screen.BROWSER
+                },
+                onOpenFileInEditor = { file ->
+                    editorVm.openFile(file) { screen = Screen.EDITOR }
+                },
+                onOpenFileInHex = { file ->
+                    hexVm.openFile(file)
+                    screen = Screen.HEX
+                },
+                onOpenFileInArchive = { file, allowApk ->
+                    archiveVm.openArchive(file, allowApk = allowApk)
+                    screen = Screen.ARCHIVE
+                },
+                onBack = { screen = Screen.BROWSER },
             )
             Screen.EDITOR -> EditorScreen(
                 vm = editorVm,

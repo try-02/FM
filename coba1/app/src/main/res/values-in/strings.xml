@@ -6,6 +6,7 @@
     <string name="drawer_storage">PENYIMPANAN</string>
     <string name="drawer_tools">ALAT</string>
     <string name="storage_internal">Penyimpanan internal</string>
+    <string name="search_title">Pencarian</string>
     <string name="editor_title">Editor</string>
     <string name="trash_title">Sampah</string>
     <string name="settings_title">Pengaturan</string>
@@ -81,6 +82,36 @@
     <string name="snack_invalid_name">Nama tidak valid</string>
     <string name="snack_busy">Operasi lain sedang berjalan</string>
     <string name="undo">Urungkan</string>
+
+    <!-- Search -->
+    <string name="search_name_hint">Nama file atau folder</string>
+    <string name="search_content_hint">Teks di dalam file (opsional)</string>
+    <string name="search_scope_current">Folder saat ini</string>
+    <string name="search_scope_internal">Penyimpanan internal</string>
+    <string name="search_start">Cari</string>
+    <string name="search_stop">Hentikan</string>
+    <string name="search_filters">Filter</string>
+    <string name="search_clear_filters">Reset filter</string>
+    <string name="search_mode_contains">Berisi</string>
+    <string name="search_mode_glob">Wildcard (*.kt)</string>
+    <string name="search_mode_regex">Regex</string>
+    <string name="search_case_sensitive">Cocokkan huruf besar/kecil</string>
+    <string name="search_type_all">Semua</string>
+    <string name="search_type_files">File</string>
+    <string name="search_type_dirs">Folder</string>
+    <string name="search_include_hidden">Sertakan tersembunyi</string>
+    <string name="search_min_size_kb">Ukuran min (KB)</string>
+    <string name="search_max_size_kb">Ukuran maks (KB)</string>
+    <string name="search_invalid_regex">Pola regex tidak valid</string>
+    <string name="search_invalid_size">Nilai ukuran tidak valid</string>
+    <string name="search_idle">Masukkan nama, isi teks, atau filter ukuran untuk mencari</string>
+    <string name="search_scanning">Memindai %d item…</string>
+    <string name="search_empty">Tidak ada hasil yang cocok</string>
+    <plurals name="search_result_count">
+        <item quantity="other">%d hasil</item>
+    </plurals>
+    <string name="search_result_capped">Menampilkan %d hasil pertama (batas tercapai)</string>
+    <string name="search_show_in_folder">Tampilkan di folder</string>
 
     <!-- Editor -->
     <string name="editor_empty">Belum ada file dibuka</string>

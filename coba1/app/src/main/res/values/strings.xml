@@ -6,6 +6,7 @@
     <string name="drawer_storage">STORAGE</string>
     <string name="drawer_tools">TOOLS</string>
     <string name="storage_internal">Internal storage</string>
+    <string name="search_title">Search</string>
     <string name="editor_title">Editor</string>
     <string name="trash_title">Trash</string>
     <string name="settings_title">Settings</string>
@@ -87,6 +88,37 @@
     <string name="snack_invalid_name">Invalid name</string>
     <string name="snack_busy">Another operation is running</string>
     <string name="undo">Undo</string>
+
+    <!-- Search -->
+    <string name="search_name_hint">File or folder name</string>
+    <string name="search_content_hint">Text inside file (optional)</string>
+    <string name="search_scope_current">Current folder</string>
+    <string name="search_scope_internal">Internal storage</string>
+    <string name="search_start">Search</string>
+    <string name="search_stop">Stop</string>
+    <string name="search_filters">Filters</string>
+    <string name="search_clear_filters">Clear filters</string>
+    <string name="search_mode_contains">Contains</string>
+    <string name="search_mode_glob">Wildcard (*.kt)</string>
+    <string name="search_mode_regex">Regex</string>
+    <string name="search_case_sensitive">Match case</string>
+    <string name="search_type_all">All</string>
+    <string name="search_type_files">Files</string>
+    <string name="search_type_dirs">Folders</string>
+    <string name="search_include_hidden">Include hidden</string>
+    <string name="search_min_size_kb">Min size (KB)</string>
+    <string name="search_max_size_kb">Max size (KB)</string>
+    <string name="search_invalid_regex">Invalid regex pattern</string>
+    <string name="search_invalid_size">Invalid size value</string>
+    <string name="search_idle">Enter a name, content text, or size filter to search</string>
+    <string name="search_scanning">Scanning %d items…</string>
+    <string name="search_empty">No matching files found</string>
+    <plurals name="search_result_count">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
+    <string name="search_result_capped">Showing first %d results (limit reached)</string>
+    <string name="search_show_in_folder">Show in folder</string>
 
     <!-- Editor -->
     <string name="editor_empty">No file open</string>
