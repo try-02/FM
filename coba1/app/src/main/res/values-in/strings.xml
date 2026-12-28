@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">File Manager</string>
-
     <!-- Drawer -->
     <string name="drawer_storage">PENYIMPANAN</string>
     <string name="drawer_tools">ALAT</string>
@@ -15,7 +14,6 @@
     <string name="editor_title">Editor</string>
     <string name="trash_title">Sampah</string>
     <string name="settings_title">Pengaturan</string>
-
     <!-- Top bar & actions -->
     <string name="top_menu">Menu</string>
     <string name="top_refresh">Muat ulang</string>
@@ -43,7 +41,6 @@
     <plurals name="clip_move">
         <item quantity="other">%d item siap dipindah</item>
     </plurals>
-
     <!-- Dialogs -->
     <plurals name="delete_title">
         <item quantity="other">Hapus %d item?</item>
@@ -54,7 +51,6 @@
     <string name="rename_title">Ganti nama</string>
     <string name="new_folder_title">Folder baru</string>
     <string name="input_name">Nama</string>
-
     <!-- States -->
     <string name="folder_empty">Folder ini kosong</string>
     <string name="read_error">Folder tidak bisa dibaca</string>
@@ -63,13 +59,11 @@
     <string name="perm_text">App ini perlu akses ke semua file untuk menjelajahi penyimpanan. Izin ini bisa dicabut kapan saja di pengaturan sistem.</string>
     <string name="perm_button">Buka pengaturan</string>
     <string name="perm_open_error">Pengaturan sistem tidak bisa dibuka</string>
-
     <!-- Operation progress -->
     <string name="op_copying">Menyalin</string>
     <string name="op_moving">Memindahkan</string>
     <string name="op_trashing">Memindahkan ke Sampah</string>
     <string name="op_deleting">Menghapus</string>
-
     <!-- Snackbars -->
     <plurals name="snack_trashed">
         <item quantity="other">%d item dipindah ke Sampah</item>
@@ -87,7 +81,6 @@
     <string name="snack_invalid_name">Nama tidak valid</string>
     <string name="snack_busy">Operasi lain sedang berjalan</string>
     <string name="undo">Urungkan</string>
-
     <!-- Search -->
     <string name="search_name_hint">Nama file atau folder</string>
     <string name="search_content_hint">Teks di dalam file (opsional)</string>
@@ -117,7 +110,6 @@
     </plurals>
     <string name="search_result_capped">Menampilkan %d hasil pertama (batas tercapai)</string>
     <string name="search_show_in_folder">Tampilkan di folder</string>
-
     <!-- Editor -->
     <string name="editor_empty">Belum ada file dibuka</string>
     <string name="editor_empty_desc">Ketuk file teks di Browser untuk mulai mengedit</string>
@@ -177,6 +169,7 @@
     <string name="editor_discard_and_close">Tutup tanpa simpan</string>
     <string name="exit_unsaved_title">Perubahan belum disimpan</string>
     <string name="exit_unsaved_text">Simpan perubahan file dan sesi tab sebelum keluar?\nBelum disimpan: %s</string>
+    <string name="exit_archive_update_note">Arsip yang akan diperbarui: %s</string>
     <string name="exit_save_all_and_exit">Simpan &amp; tutup</string>
     <string name="exit_session_title">Tutup aplikasi?</string>
     <plurals name="exit_session_text">
@@ -184,7 +177,6 @@
     </plurals>
     <string name="exit_save_session">Simpan sesi lalu tutup</string>
     <string name="exit_without_saving">Tutup tanpa menyimpan</string>
-
     <!-- Hex Viewer -->
     <string name="hex_title">Hex Viewer</string>
     <string name="hex_subtitle_info">%1$s • %2$d B/baris • %3$dsp</string>
@@ -224,7 +216,6 @@
     <string name="hex_close_inspector">Tutup inspektor</string>
     <string name="hex_inspect_offset">Offset 0x%1$s (%2$d)</string>
     <string name="hex_missing_value">—</string>
-
     <!-- Archive -->
     <string name="archive_title">Arsip</string>
     <string name="archive_root">Arsip</string>
@@ -268,7 +259,6 @@
     <string name="archive_updating">Memperbarui arsip…</string>
     <string name="archive_temp_only_saved">Hanya disimpan sementara; arsip asli belum diperbarui</string>
     <string name="archive_readonly_edit_notice">Format arsip ini hanya baca dan tidak dapat diubah isinya</string>
-
     <!-- Settings -->
     <string name="settings_theme">Tema</string>
     <string name="theme_system">Ikuti sistem</string>

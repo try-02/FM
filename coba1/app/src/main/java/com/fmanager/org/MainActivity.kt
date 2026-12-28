@@ -1,5 +1,4 @@
 package com.fmanager.org
-
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -70,11 +70,8 @@ import com.fmanager.org.ui.theme.FileManagerTheme
 import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.launch
 import java.io.File
-
 class MainActivity : ComponentActivity() {
-
     private val container by lazy { (application as FileManagerApp).container }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -89,8 +86,6 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-
-            // Sinkronkan warna ikon status bar dan navigation bar dengan tema pilihan di dalam app.
             DisposableEffect(dark) {
                 val style = if (dark) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -100,16 +95,13 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 onDispose {}
             }
-
             FileManagerTheme(themeMode = theme, dynamicColor = dynamic, amoled = amoled) {
                 AppRoot(container)
             }
         }
     }
 }
-
 private enum class Screen { BROWSER, SEARCH, EDITOR, HEX, ARCHIVE, SETTINGS }
-
 @Composable
 private fun AppRoot(container: AppContainer) {
     val prefs = container.prefs
@@ -122,13 +114,11 @@ private fun AppRoot(container: AppContainer) {
     val scope = rememberCoroutineScope()
     var crashDismissed by rememberSaveable { mutableStateOf(false) }
     var pendingCrash by remember { mutableStateOf<String?>(null) }
-
     LaunchedEffect(crashDismissed) {
         if (!crashDismissed) {
             pendingCrash = Diagnostics.readCrashLog(appContext)
         }
     }
-
     PermissionGate {
         val storageRepo = remember(appContext) { StorageVolumeRepository(appContext) }
         val browserVm: BrowserViewModel = viewModel(
@@ -161,16 +151,13 @@ private fun AppRoot(container: AppContainer) {
                 }
             },
         )
-
         LaunchedEffect(storageRepo, locale) {
             storageRepo.observeVolumes(locale).collect { vols ->
                 browserVm.onVolumesUpdated(vols)
             }
         }
-
         val editorUi by editorVm.ui.collectAsStateWithLifecycle()
         val editorSnackbar = remember { SnackbarHostState() }
-
         LaunchedEffect(Unit) {
             editorVm.snack.collect { msg ->
                 val text = if (msg.isPlural) {
@@ -188,11 +175,11 @@ private fun AppRoot(container: AppContainer) {
                 }
             }
         }
-
-        BackHandler(enabled = screen == Screen.BROWSER && editorUi.tabs.isNotEmpty()) {
+        BackHandler(enabled = editorUi.saving && screen == Screen.BROWSER) {
+        }
+        BackHandler(enabled = !editorUi.saving && screen == Screen.BROWSER && editorUi.tabs.isNotEmpty()) {
             editorVm.requestExitApp { activity?.finish() }
         }
-
         when (screen) {
             Screen.BROWSER -> BrowserScreen(
                 vm = browserVm,
@@ -264,7 +251,6 @@ private fun AppRoot(container: AppContainer) {
                 onBack = { screen = Screen.BROWSER },
             )
         }
-
         editorUi.prompt?.let { prompt ->
             EditorPromptDialog(
                 prompt = prompt,
@@ -292,7 +278,14 @@ private fun AppRoot(container: AppContainer) {
                 },
                 onConfirmArchiveTempOnly = editorVm::confirmArchiveTempOnly,
                 onExitSaveAndClose = {
-                    editorVm.confirmExitSaveAndClose { activity?.finish() }
+                    editorVm.confirmExitSaveAndClose(
+                        onUpdateArchive = { origin, tempFile ->
+                            val ok = archiveVm.updateArchiveEntryForExit(origin, tempFile)
+                            if (ok) browserVm.load()
+                            ok
+                        },
+                        onExitApproved = { activity?.finish() },
+                    )
                 },
                 onExitDiscardAndClose = {
                     editorVm.confirmExitDiscardAndClose { activity?.finish() }
@@ -300,8 +293,15 @@ private fun AppRoot(container: AppContainer) {
                 onDismiss = editorVm::dismissPrompt,
             )
         }
+        editorUi.savingStatusRes?.let { statusRes ->
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text(stringResource(statusRes)) },
+                text = { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) },
+                confirmButton = {},
+            )
+        }
     }
-
     pendingCrash?.let { trace ->
         LogViewerDialog(
             title = stringResource(R.string.diag_crash_title),
@@ -318,7 +318,6 @@ private fun AppRoot(container: AppContainer) {
         )
     }
 }
-
 @Composable
 private fun EditorPromptDialog(
     prompt: EditorPrompt,
@@ -393,7 +392,6 @@ private fun EditorPromptDialog(
                 },
             )
         }
-
         is EditorPrompt.CloseTabConfirm -> AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.editor_unsaved_title)) },
@@ -414,7 +412,6 @@ private fun EditorPromptDialog(
                 )
             },
         )
-
         is EditorPrompt.UpdateArchiveConfirm -> AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.archive_update_title)) },
@@ -463,7 +460,6 @@ private fun EditorPromptDialog(
                 }
             },
         )
-
         is EditorPrompt.ExitAppConfirm -> {
             val hasDirty = prompt.dirtyNames.isNotEmpty()
             AlertDialog(
@@ -491,6 +487,23 @@ private fun EditorPromptDialog(
                                 )
                             },
                         )
+                        if (prompt.dirtyArchiveNames.isNotEmpty()) {
+                            Text(
+                                text = stringResource(
+                                    R.string.exit_archive_update_note,
+                                    prompt.dirtyArchiveNames.joinToString(", "),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (prompt.hasDirtyApk) {
+                            Text(
+                                text = stringResource(R.string.archive_update_apk_warning),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         Spacer(Modifier.height(4.dp))
                         TextButton(
                             onClick = onExitSaveAndClose,
@@ -527,7 +540,6 @@ private fun EditorPromptDialog(
         }
     }
 }
-
 @Composable
 private fun RowDismissButtons(
     cancelLabel: String,
@@ -542,7 +554,6 @@ private fun RowDismissButtons(
         }
     }
 }
-
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()

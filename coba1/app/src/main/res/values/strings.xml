@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">File Manager</string>
-
     <!-- Drawer -->
     <string name="drawer_storage">STORAGE</string>
     <string name="drawer_tools">TOOLS</string>
@@ -15,7 +14,6 @@
     <string name="editor_title">Editor</string>
     <string name="trash_title">Trash</string>
     <string name="settings_title">Settings</string>
-
     <!-- Top bar & actions -->
     <string name="top_menu">Menu</string>
     <string name="top_refresh">Refresh</string>
@@ -46,7 +44,6 @@
         <item quantity="one">%d item ready to move</item>
         <item quantity="other">%d items ready to move</item>
     </plurals>
-
     <!-- Dialogs -->
     <plurals name="delete_title">
         <item quantity="one">Delete %d item?</item>
@@ -58,7 +55,6 @@
     <string name="rename_title">Rename</string>
     <string name="new_folder_title">New folder</string>
     <string name="input_name">Name</string>
-
     <!-- States -->
     <string name="folder_empty">This folder is empty</string>
     <string name="read_error">Cannot read this folder</string>
@@ -67,13 +63,11 @@
     <string name="perm_text">This app needs access to all files to browse storage. You can revoke it anytime in system settings.</string>
     <string name="perm_button">Open settings</string>
     <string name="perm_open_error">Cannot open system settings</string>
-
     <!-- Operation progress -->
     <string name="op_copying">Copying</string>
     <string name="op_moving">Moving</string>
     <string name="op_trashing">Moving to Trash</string>
     <string name="op_deleting">Deleting</string>
-
     <!-- Snackbars -->
     <plurals name="snack_trashed">
         <item quantity="one">%d item moved to Trash</item>
@@ -93,7 +87,6 @@
     <string name="snack_invalid_name">Invalid name</string>
     <string name="snack_busy">Another operation is running</string>
     <string name="undo">Undo</string>
-
     <!-- Search -->
     <string name="search_name_hint">File or folder name</string>
     <string name="search_content_hint">Text inside file (optional)</string>
@@ -124,7 +117,6 @@
     </plurals>
     <string name="search_result_capped">Showing first %d results (limit reached)</string>
     <string name="search_show_in_folder">Show in folder</string>
-
     <!-- Editor -->
     <string name="editor_empty">No file open</string>
     <string name="editor_empty_desc">Tap a text file in Browser to start editing</string>
@@ -185,6 +177,7 @@
     <string name="editor_discard_and_close">Discard</string>
     <string name="exit_unsaved_title">Unsaved changes in editor</string>
     <string name="exit_unsaved_text">Save file changes and open tab session before closing?\nUnsaved: %s</string>
+    <string name="exit_archive_update_note">Archives to update: %s</string>
     <string name="exit_save_all_and_exit">Save &amp; close</string>
     <string name="exit_session_title">Close app?</string>
     <plurals name="exit_session_text">
@@ -193,7 +186,6 @@
     </plurals>
     <string name="exit_save_session">Save session &amp; close</string>
     <string name="exit_without_saving">Close without saving</string>
-
     <!-- Hex Viewer -->
     <string name="hex_title">Hex Viewer</string>
     <string name="hex_subtitle_info">%1$s • %2$d B/row • %3$dsp</string>
@@ -233,7 +225,6 @@
     <string name="hex_close_inspector">Close inspector</string>
     <string name="hex_inspect_offset">Offset 0x%1$s (%2$d)</string>
     <string name="hex_missing_value">—</string>
-
     <!-- Archive -->
     <string name="archive_title">Archive</string>
     <string name="archive_root">Archive</string>
@@ -278,7 +269,6 @@
     <string name="archive_updating">Updating archive…</string>
     <string name="archive_temp_only_saved">Saved to temp copy only; original archive unchanged</string>
     <string name="archive_readonly_edit_notice">This archive format is read-only and cannot be modified</string>
-
     <!-- Settings -->
     <string name="settings_theme">Theme</string>
     <string name="theme_system">Follow system</string>

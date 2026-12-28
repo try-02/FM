@@ -1,5 +1,4 @@
 package com.fmanager.org.ui.archive
-
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
@@ -45,9 +44,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.util.Locale
 import java.util.UUID
-
 enum class PreviewTarget { AUTO_OPEN, EDIT_TEXT, HEX, EXTERNAL_APP }
-
 data class ArchiveUiItem(
     val name: String,
     val path: String,
@@ -57,7 +54,6 @@ data class ArchiveUiItem(
     val sizeText: String,
     val dateText: String,
 )
-
 sealed interface ArchivePrompt {
     data class ExtractDestination(
         val archiveName: String,
@@ -65,17 +61,14 @@ sealed interface ArchivePrompt {
         val subfolderName: String,
         val selectedPaths: Set<String>?,
     ) : ArchivePrompt
-
     data class PasswordPrompt(
         val wrongPassword: Boolean,
         val mayBeCorrupt: Boolean,
     ) : ArchivePrompt
-
     data class ConflictPrompt(
         val conflict: ArchiveConflict,
     ) : ArchivePrompt
 }
-
 sealed interface ArchiveEvent {
     data class Snack(
         @param:StringRes val textRes: Int,
@@ -83,7 +76,6 @@ sealed interface ArchiveEvent {
         val arg2: String? = null,
         val detail: String? = null,
     ) : ArchiveEvent
-
     data class Extracted(val count: Int) : ArchiveEvent
     data class PreviewReady(
         val file: File,
@@ -91,13 +83,11 @@ sealed interface ArchiveEvent {
         val origin: ArchiveEditOrigin? = null,
     ) : ArchiveEvent
 }
-
 private sealed interface PendingArchiveAction {
     data object ListEntries : PendingArchiveAction
     data class Extract(val destDir: File, val selectedPaths: Set<String>?) : PendingArchiveAction
     data class Preview(val entryPath: String, val fileName: String, val target: PreviewTarget) : PendingArchiveAction
 }
-
 data class ArchiveUi(
     val archiveFile: File? = null,
     val format: ArchiveFormat? = null,
@@ -112,34 +102,26 @@ data class ArchiveUi(
     val selected: Set<String> = emptySet(),
     val prompt: ArchivePrompt? = null,
 )
-
 class ArchiveViewModel(
     private val previewDir: File,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-
     private val _ui = MutableStateFlow(ArchiveUi())
     val ui: StateFlow<ArchiveUi> = _ui.asStateFlow()
-
     private val _opProgress = MutableStateFlow<ArchiveProgress?>(null)
     val opProgress: StateFlow<ArchiveProgress?> = _opProgress.asStateFlow()
-
     private val _opActive = MutableStateFlow(false)
     val opActive: StateFlow<Boolean> = _opActive.asStateFlow()
-
     private val _events = Channel<ArchiveEvent>(capacity = Channel.BUFFERED)
     val events: Flow<ArchiveEvent> = _events.receiveAsFlow()
-
     private var allEntries: List<ArchiveEntry> = emptyList()
     private var cachedPassword: CharArray? = null
     private var pendingAction: PendingArchiveAction? = null
     private var conflictDeferred: CompletableDeferred<ArchiveConflictResolution>? = null
-
     private var listJob: Job? = null
     private var opJob: Job? = null
     private var previewJob: Job? = null
     private var lastLocale: Locale = Locale.getDefault()
-
     init {
         val savedPath = savedStateHandle.get<String>(KEY_ARCHIVE_PATH)
         if (!savedPath.isNullOrEmpty()) {
@@ -148,7 +130,6 @@ class ArchiveViewModel(
             openArchive(File(savedPath), allowApk = allowApk, initialFolder = savedFolder)
         }
     }
-
     fun openArchive(
         file: File,
         allowApk: Boolean = false,
@@ -161,19 +142,16 @@ class ArchiveViewModel(
         setCachedPassword(null)
         pendingAction = null
         allEntries = emptyList()
-
         val format = ArchiveFormat.detect(file.name, allowApk = allowApk)
         savedStateHandle[KEY_ARCHIVE_PATH] = file.absolutePath
         savedStateHandle[KEY_ALLOW_APK] = allowApk
         savedStateHandle[KEY_CURRENT_FOLDER] = initialFolder
-
         _ui.value = ArchiveUi(
             archiveFile = file,
             format = format,
             currentFolder = initialFolder,
             loading = true,
         )
-
         if (format == null || ArchiveRegistry.engineFor(format) == null) {
             _ui.update {
                 it.copy(
@@ -184,10 +162,8 @@ class ArchiveViewModel(
             }
             return
         }
-
         loadEntries(file, format, initialFolder)
     }
-
     fun openArchiveAndExtract(file: File, allowApk: Boolean = false) {
         openArchive(file, allowApk = allowApk, initialFolder = "")
         val parent = file.parentFile?.absolutePath ?: return
@@ -203,13 +179,11 @@ class ArchiveViewModel(
             )
         }
     }
-
     fun retry() {
         val file = _ui.value.archiveFile ?: return
         val fmt = _ui.value.format ?: return
         loadEntries(file, fmt, _ui.value.currentFolder)
     }
-
     fun refreshIfLocaleChanged(locale: Locale) {
         if (lastLocale == locale) return
         lastLocale = locale
@@ -217,7 +191,6 @@ class ArchiveViewModel(
             rebuildDisplayFolder(_ui.value.currentFolder)
         }
     }
-
     private fun loadEntries(file: File, format: ArchiveFormat, folder: String) {
         val engine = ArchiveRegistry.engineFor(format) ?: return
         listJob?.cancel()
@@ -230,7 +203,6 @@ class ArchiveViewModel(
                 errorDetail = null,
             )
         }
-
         listJob = viewModelScope.launch {
             try {
                 var lastEmit = 0L
@@ -282,12 +254,10 @@ class ArchiveViewModel(
             }
         }
     }
-
     fun enterFolder(folderPath: String) {
         savedStateHandle[KEY_CURRENT_FOLDER] = folderPath
         rebuildDisplayFolder(folderPath)
     }
-
     fun goUp(): Boolean {
         val cur = _ui.value.currentFolder
         if (cur.isEmpty()) return false
@@ -295,7 +265,6 @@ class ArchiveViewModel(
         enterFolder(parent)
         return true
     }
-
     private fun rebuildDisplayFolder(folder: String) {
         val locale = lastLocale
         val entries = allEntries
@@ -310,7 +279,6 @@ class ArchiveViewModel(
             }
         }
     }
-
     private suspend fun buildDisplayItems(
         entries: List<ArchiveEntry>,
         folder: String,
@@ -337,7 +305,6 @@ class ArchiveViewModel(
             )
         }
     }
-
     fun toggleSelect(item: ArchiveUiItem) {
         _ui.update { s ->
             val set = s.selected.toMutableSet()
@@ -345,25 +312,20 @@ class ArchiveViewModel(
             s.copy(selected = set)
         }
     }
-
     fun selectAll() {
         _ui.update { s -> s.copy(selected = s.items.map { it.path }.toSet()) }
     }
-
     fun clearSelection() {
         _ui.update { it.copy(selected = emptySet()) }
     }
-
     fun requestExtractAll() {
         requestExtractDialog(selectedPaths = null)
     }
-
     fun requestExtractSelected() {
         val sel = _ui.value.selected
         if (sel.isEmpty()) return
         requestExtractDialog(selectedPaths = sel.toSet())
     }
-
     private fun requestExtractDialog(selectedPaths: Set<String>?) {
         if (_opActive.value) return
         val file = _ui.value.archiveFile ?: return
@@ -380,7 +342,6 @@ class ArchiveViewModel(
             )
         }
     }
-
     fun confirmExtract(destPath: String, selectedPaths: Set<String>?) {
         dismissPrompt()
         val trimmed = destPath.trim()
@@ -388,13 +349,11 @@ class ArchiveViewModel(
         _ui.update { it.copy(selected = emptySet()) }
         runExtract(File(trimmed), selectedPaths)
     }
-
     private fun runExtract(destDir: File, selectedPaths: Set<String>?) {
         if (opJob?.isActive == true) return
         val file = _ui.value.archiveFile ?: return
         val fmt = _ui.value.format ?: return
         val engine = ArchiveRegistry.engineFor(fmt) ?: return
-
         opJob = viewModelScope.launch {
             _opActive.value = true
             _opProgress.value = ArchiveProgress("", 0, 0, 0L, 0L)
@@ -459,8 +418,6 @@ class ArchiveViewModel(
             }
         }
     }
-
-    /** Memperbarui satu entri arsip secara atomik dari file sementara hasil edit Editor. */
     fun updateArchiveEntry(
         origin: ArchiveEditOrigin,
         tempFile: File,
@@ -473,65 +430,109 @@ class ArchiveViewModel(
             onFailure()
             return
         }
-
         onStarted()
         opJob = viewModelScope.launch {
-            _opActive.value = true
-            _opProgress.value = ArchiveProgress(origin.normalizedEntryPath, 0, 1, 0L, 0L)
-            var lastEmit = 0L
-            try {
-                val pw = if (_ui.value.archiveFile?.absolutePath == origin.archiveFile.absolutePath) {
-                    cachedPassword
-                } else {
-                    null
-                }
-                engine.updateEntry(
-                    archiveFile = origin.archiveFile,
-                    normalizedEntryPath = origin.normalizedEntryPath,
-                    updatedFile = tempFile,
-                    password = pw,
-                    onProgress = { p ->
-                        val now = SystemClock.elapsedRealtime()
-                        if (lastEmit == 0L || now - lastEmit >= 100L || p.doneEntries == p.totalEntries) {
-                            lastEmit = now
-                            _opProgress.value = p
-                        }
-                    },
-                )
-                if (_ui.value.archiveFile?.absolutePath == origin.archiveFile.absolutePath) {
-                    loadEntries(origin.archiveFile, origin.format, _ui.value.currentFolder)
-                }
+            val ok = executeUpdateArchiveEntry(
+                origin = origin,
+                tempFile = tempFile,
+                refreshCurrentArchive = true,
+            )
+            if (ok) {
                 onSuccess()
-            } catch (e: CancellationException) {
+            } else {
                 onFailure()
-                throw e
-            } catch (_: Throwable) {
-                onFailure()
-            } finally {
-                _opActive.value = false
-                _opProgress.value = null
             }
         }
     }
-
+    suspend fun updateArchiveEntryForExit(
+        origin: ArchiveEditOrigin,
+        tempFile: File,
+    ): Boolean {
+        val engine = ArchiveRegistry.engineFor(origin.format)
+        if (engine == null || !engine.supportsWrite || opJob?.isActive == true) {
+            return false
+        }
+        val result = CompletableDeferred<Boolean>()
+        val job = viewModelScope.launch {
+            val ok = try {
+                executeUpdateArchiveEntry(
+                    origin = origin,
+                    tempFile = tempFile,
+                    refreshCurrentArchive = false,
+                )
+            } catch (e: CancellationException) {
+                result.cancel(e)
+                throw e
+            }
+            result.complete(ok)
+        }
+        opJob = job
+        return try {
+            result.await()
+        } catch (e: CancellationException) {
+            job.cancel(e)
+            throw e
+        }
+    }
+    private suspend fun executeUpdateArchiveEntry(
+        origin: ArchiveEditOrigin,
+        tempFile: File,
+        refreshCurrentArchive: Boolean,
+    ): Boolean {
+        val engine = ArchiveRegistry.engineFor(origin.format) ?: return false
+        if (!engine.supportsWrite) return false
+        _opActive.value = true
+        _opProgress.value = ArchiveProgress(origin.normalizedEntryPath, 0, 1, 0L, 0L)
+        var lastEmit = 0L
+        return try {
+            val pw = if (_ui.value.archiveFile?.absolutePath == origin.archiveFile.absolutePath) {
+                cachedPassword
+            } else {
+                null
+            }
+            engine.updateEntry(
+                archiveFile = origin.archiveFile,
+                normalizedEntryPath = origin.normalizedEntryPath,
+                updatedFile = tempFile,
+                password = pw,
+                onProgress = { p ->
+                    val now = SystemClock.elapsedRealtime()
+                    if (lastEmit == 0L || now - lastEmit >= 100L || p.doneEntries == p.totalEntries) {
+                        lastEmit = now
+                        _opProgress.value = p
+                    }
+                },
+            )
+            if (refreshCurrentArchive &&
+                _ui.value.archiveFile?.absolutePath == origin.archiveFile.absolutePath
+            ) {
+                loadEntries(origin.archiveFile, origin.format, _ui.value.currentFolder)
+            }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        } finally {
+            _opActive.value = false
+            _opProgress.value = null
+        }
+    }
     fun cancelOperation() {
         cancelPendingConflict()
         opJob?.cancel()
     }
-
     fun previewItem(item: ArchiveUiItem, target: PreviewTarget = PreviewTarget.AUTO_OPEN) {
         if (item.isDir || previewJob?.isActive == true) return
         val file = _ui.value.archiveFile ?: return
         val fmt = _ui.value.format ?: return
         val engine = ArchiveRegistry.engineFor(fmt) ?: return
-
         val resolvedTarget = if (target == PreviewTarget.AUTO_OPEN) {
             if (TextFileRepository.isKnownTextFile(item.name)) PreviewTarget.EDIT_TEXT
             else PreviewTarget.EXTERNAL_APP
         } else {
             target
         }
-
         val origin = ArchiveEditOrigin(
             archiveFile = file,
             format = fmt,
@@ -539,7 +540,6 @@ class ArchiveViewModel(
             isApk = file.name.lowercase(Locale.ROOT).endsWith(".apk"),
             canWriteBack = engine.supportsWrite,
         )
-
         previewJob = viewModelScope.launch {
             _ui.update { it.copy(previewLoading = true) }
             try {
@@ -593,14 +593,12 @@ class ArchiveViewModel(
             }
         }
     }
-
     fun submitPassword(password: String) {
         if (password.isEmpty()) return
         setCachedPassword(password.toCharArray())
         val action = pendingAction
         pendingAction = null
         dismissPrompt()
-
         when (action) {
             PendingArchiveAction.ListEntries -> {
                 val file = _ui.value.archiveFile ?: return
@@ -625,24 +623,20 @@ class ArchiveViewModel(
             null -> Unit
         }
     }
-
     fun resolveConflict(action: ConflictAction, applyToAll: Boolean) {
         _ui.update { s -> if (s.prompt is ArchivePrompt.ConflictPrompt) s.copy(prompt = null) else s }
         conflictDeferred?.complete(ArchiveConflictResolution(action, applyToAll))
         conflictDeferred = null
     }
-
     fun dismissPrompt() {
         cancelPendingConflict()
         pendingAction = null
         _ui.update { it.copy(prompt = null) }
     }
-
     private fun cancelPendingConflict() {
         conflictDeferred?.cancel()
         conflictDeferred = null
     }
-
     private fun mapErrorStringRes(t: Throwable): Int = when (t) {
         is ArchiveSecurityException -> R.string.archive_error_security
         is ArchiveLimitExceededException -> R.string.archive_error_limit
@@ -651,19 +645,16 @@ class ArchiveViewModel(
         is ArchiveUnsupportedFormatException -> R.string.archive_error_unsupported
         else -> R.string.archive_error_corrupt
     }
-
     private fun formatErrorDetail(t: Throwable): String {
         val root = t.cause ?: t
         val type = root::class.java.simpleName.ifEmpty { "Error" }
         val msg = root.message?.trim()?.take(120).orEmpty()
         return if (msg.isNotEmpty()) "$type: $msg" else type
     }
-
     private fun setCachedPassword(pw: CharArray?) {
         cachedPassword?.fill('\u0000')
         cachedPassword = pw?.copyOf()
     }
-
     private fun prunePreviewCache(dir: File) {
         val children = dir.listFiles()?.toList().orEmpty()
         if (children.size <= 6) return
@@ -672,21 +663,17 @@ class ArchiveViewModel(
             deleteQuietly(old)
         }
     }
-
     private fun deleteQuietly(root: File) {
         try {
             root.walkBottomUp().forEach { entry ->
                 try {
                     Files.deleteIfExists(entry.toPath())
                 } catch (_: IOException) {
-                    // abaikan kegagalan hapus file cache lama
                 }
             }
         } catch (_: IOException) {
-            // abaikan
         }
     }
-
     private fun archiveBaseName(fileName: String): String {
         val lower = fileName.lowercase(Locale.ROOT)
         val multiExts = listOf(".tar.gz", ".tar.bz2", ".tar.xz")
@@ -698,7 +685,6 @@ class ArchiveViewModel(
         val dot = fileName.lastIndexOf('.')
         return if (dot > 0) fileName.substring(0, dot) else "${fileName}_extracted"
     }
-
     override fun onCleared() {
         listJob?.cancel()
         opJob?.cancel()
@@ -710,7 +696,6 @@ class ArchiveViewModel(
             deleteQuietly(dir)
         }
     }
-
     private companion object {
         const val KEY_ARCHIVE_PATH = "archive_path"
         const val KEY_ALLOW_APK = "archive_allow_apk"
