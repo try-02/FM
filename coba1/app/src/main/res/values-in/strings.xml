@@ -144,6 +144,7 @@
     <!-- Search -->
     <string name="search_name_hint">Nama file atau folder</string>
     <string name="search_content_hint">Teks di dalam file (opsional)</string>
+    <string name="search_clear_query">Hapus teks</string>
     <string name="search_scope_current">Folder saat ini</string>
     <string name="search_scope_internal">Penyimpanan internal</string>
     <string name="search_start">Cari</string>
@@ -183,6 +184,15 @@
     <string name="editor_redo">Ulangi</string>
     <string name="editor_search">Cari &amp; ganti</string>
     <string name="editor_more">Opsi editor</string>
+    <string name="editor_open_sheet_desc">Tab dan pengaturan editor</string>
+    <string name="editor_tabs_section">TAB TERBUKA</string>
+    <string name="editor_settings_section">PENGATURAN EDITOR</string>
+    <plurals name="editor_tab_count">
+        <item quantity="other">%d tab</item>
+    </plurals>
+    <string name="editor_unsaved_short">belum disimpan</string>
+    <string name="editor_font_size_label">Ukuran teks</string>
+    <string name="editor_reset">Reset (14sp)</string>
     <string name="editor_close_tab">Tutup %s</string>
     <string name="editor_word_wrap">Bungkus baris</string>
     <string name="editor_read_only">Hanya baca</string>

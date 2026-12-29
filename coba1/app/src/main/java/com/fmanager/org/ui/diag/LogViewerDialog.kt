@@ -19,9 +19,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.fmanager.org.R
+import com.fmanager.org.ui.theme.JetBrainsMonoFamily
 
 @Composable
 fun LogViewerDialog(
@@ -44,7 +44,7 @@ fun LogViewerDialog(
                 ) {
                     Text(
                         text = content,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = JetBrainsMonoFamily,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

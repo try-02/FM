@@ -915,34 +915,48 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * [text] bernilai null saat teks di Sora Editor tidak berubah sejak flush terakhir,
+     * sehingga menghindari penyalinan buffer string besar di main thread.
+     */
     fun syncActiveBuffer(
         tabId: String,
-        text: String,
+        text: String?,
         cursorLine: Int,
         cursorColumn: Int,
         isDirty: Boolean,
         canUndo: Boolean,
         canRedo: Boolean,
     ) {
-        if (_ui.value.tabs.none { it.id == tabId }) return
-        val prev = buffers[tabId]
-        val contentChanged = prev != text
-        buffers[tabId] = text
-        evictCleanInactiveBuffers(keepTabId = tabId)
+        val currentTab = _ui.value.tabs.firstOrNull { it.id == tabId } ?: return
+        val contentChanged = if (text != null) {
+            val prev = buffers[tabId]
+            val changed = prev != null && prev != text
+            buffers[tabId] = text
+            evictCleanInactiveBuffers(keepTabId = tabId)
+            changed
+        } else {
+            false
+        }
+        val safeLine = cursorLine.coerceAtLeast(0)
+        val safeCol = cursorColumn.coerceAtLeast(0)
+        val cursorChanged = currentTab.cursorLine != safeLine || currentTab.cursorColumn != safeCol
+        val dirtyChanged = !currentTab.isDirty && (isDirty || contentChanged)
+
         _ui.update { s ->
             val isActive = s.activeTab?.id == tabId
             s.copy(
                 tabs = s.tabs.map { tab ->
                     if (tab.id == tabId) {
-                        val nextDirty = tab.isDirty || isDirty
+                        val nextDirty = tab.isDirty || isDirty || contentChanged
                         val nextDraftId = if (nextDirty && tab.archiveOrigin == null && !tab.isPagedMode) {
                             tab.draftId ?: UUID.randomUUID().toString()
                         } else {
                             tab.draftId
                         }
                         tab.copy(
-                            cursorLine = cursorLine.coerceAtLeast(0),
-                            cursorColumn = cursorColumn.coerceAtLeast(0),
+                            cursorLine = safeLine,
+                            cursorColumn = safeCol,
                             isDirty = nextDirty,
                             draftId = nextDraftId,
                         )
@@ -959,10 +973,12 @@ class EditorViewModel(
                 },
             )
         }
-        if (_ui.value.activeTab?.id == tabId) {
+        if (_ui.value.activeTab?.id == tabId && (contentChanged || cursorChanged || dirtyChanged)) {
             refreshResumeSummary()
         }
-        schedulePersistSession(immediate = false)
+        if (text != null || cursorChanged || dirtyChanged) {
+            schedulePersistSession(immediate = false)
+        }
     }
 
     fun updateDirtyAndUndoState(
@@ -1019,6 +1035,11 @@ class EditorViewModel(
             )
         }
         schedulePersistSession(immediate = false)
+    }
+
+    fun stepFontSizeActiveTab(deltaSp: Float) {
+        val active = _ui.value.activeTab ?: return
+        updateFontSize(active.id, active.fontSizeSp + deltaSp)
     }
 
     fun zoomPagedText(tabId: String, deltaSp: Float) {

@@ -1,4 +1,5 @@
 package com.fmanager.org.ui.hex
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -36,6 +37,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -48,7 +52,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,9 +71,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,10 +101,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -113,10 +115,15 @@ import com.fmanager.org.data.HexBytesMode
 import com.fmanager.org.data.HexFormatter
 import com.fmanager.org.data.OffsetParseResult
 import com.fmanager.org.data.Prefs
+import com.fmanager.org.ui.components.AppDimens
+import com.fmanager.org.ui.components.AppEmptyState
+import com.fmanager.org.ui.components.AppIcons
+import com.fmanager.org.ui.theme.JetBrainsMonoFamily
 import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HexScreen(
@@ -135,6 +142,7 @@ fun HexScreen(
     val density = LocalDensity.current
     var menuExpanded by remember { mutableStateOf(false) }
     var goToOpen by rememberSaveable { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         vm.snack.collect { msg ->
             val text = if (msg.arg != null) {
@@ -151,8 +159,9 @@ fun HexScreen(
             ui.selectedOffset != null -> vm.clearSelection()
         }
     }
+
     val rowStyle = remember(fontSp) {
-        TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSp.sp)
+        TextStyle(fontFamily = JetBrainsMonoFamily, fontSize = fontSp.sp)
     }
     val charWidthDp = remember(rowStyle, density) {
         val px = textMeasurer.measure("W", rowStyle).size.width.coerceAtLeast(1)
@@ -164,10 +173,15 @@ fun HexScreen(
     val sample8WidthPx = remember(ui.offsetDigits, rowStyle) {
         textMeasurer.measure(HexFormatter.sampleLine(8, ui.offsetDigits), rowStyle).size.width
     }
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Column {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                     title = {
                         Column {
                             Text(
@@ -186,7 +200,7 @@ fun HexScreen(
                                         ui.bytesPerRow,
                                         fontSp.roundToInt(),
                                     ),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                 )
@@ -208,12 +222,17 @@ fun HexScreen(
                                 onClick = { goToOpen = true },
                                 modifier = Modifier.semantics { contentDescription = gotoDesc },
                             ) {
-                                Text("0x", fontFamily = FontFamily.Monospace)
+                                Text("0x", fontFamily = JetBrainsMonoFamily)
                             }
                             IconButton(onClick = vm::toggleSearch) {
                                 Icon(
                                     imageVector = Icons.Filled.Search,
                                     contentDescription = stringResource(R.string.hex_search),
+                                    tint = if (ui.searchOpen) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
                         }
@@ -331,37 +350,18 @@ fun HexScreen(
             ) {
                 CircularProgressIndicator()
             }
-            ui.readError -> Column(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize()
-                    .padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = stringResource(R.string.hex_read_error),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = vm::retry) {
-                    Text(stringResource(R.string.hex_retry))
-                }
-            }
-            ui.fileSize == 0L -> Box(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.hex_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            ui.readError -> AppEmptyState(
+                icon = AppIcons.File,
+                title = stringResource(R.string.hex_read_error),
+                actionLabel = stringResource(R.string.hex_retry),
+                onAction = vm::retry,
+                modifier = Modifier.padding(padding),
+            )
+            ui.fileSize == 0L -> AppEmptyState(
+                icon = AppIcons.File,
+                title = stringResource(R.string.hex_empty),
+                modifier = Modifier.padding(padding),
+            )
             else -> BoxWithConstraints(
                 modifier = Modifier
                     .padding(padding)
@@ -478,6 +478,7 @@ fun HexScreen(
             }
         }
     }
+
     if (goToOpen) {
         GoToOffsetDialog(
             fileSize = ui.fileSize,
@@ -489,6 +490,7 @@ fun HexScreen(
         )
     }
 }
+
 @Composable
 private fun HexSearchBarSlot(vm: HexViewModel) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -510,6 +512,7 @@ private fun HexSearchBarSlot(vm: HexViewModel) {
         )
     }
 }
+
 @Composable
 private fun HexRowItem(
     rowOffset: Long,
@@ -526,6 +529,7 @@ private fun HexRowItem(
     val offsetColor = MaterialTheme.colorScheme.primary
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
     val offsetText = rowData?.offsetText ?: HexFormatter.formatOffset(rowOffset, offsetDigits)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -559,7 +563,6 @@ private fun HexRowItem(
                     Text(
                         text = rowData.byteHexes[i],
                         style = rowStyle,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                         color = if (isSel) selectedFg else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
@@ -589,7 +592,6 @@ private fun HexRowItem(
                             style = SpanStyle(
                                 background = selectedBg,
                                 color = selectedFg,
-                                fontWeight = FontWeight.Bold,
                             ),
                             start = selectedColInRow,
                             end = selectedColInRow + 1,
@@ -607,6 +609,7 @@ private fun HexRowItem(
         }
     }
 }
+
 @Composable
 private fun HexFastScrollbar(
     listState: LazyListState,
@@ -623,7 +626,7 @@ private fun HexFastScrollbar(
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val listFraction by remember(listState, windowStartRow, totalRows) {
-        derivedStateOf {
+        computedStateOf {
             val globalRow = windowStartRow + listState.firstVisibleItemIndex
             (globalRow.toDouble() / (totalRows - 1L).coerceAtLeast(1L).toDouble())
                 .toFloat()
@@ -636,6 +639,7 @@ private fun HexFastScrollbar(
     val thumbHeightPx = with(density) { thumbHeightDp.roundToPx() }
     val usableRangePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1)
     val thumbTopPx = (activeFraction * usableRangePx).roundToInt()
+
     Box(
         modifier = modifier
             .width(48.dp)
@@ -678,8 +682,8 @@ private fun HexFastScrollbar(
             ) {
                 Text(
                     text = "0x${HexFormatter.formatOffset(previewOffset, offsetDigits)} ($pct%)",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFamily,
                     color = MaterialTheme.colorScheme.inverseOnSurface,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
@@ -700,6 +704,7 @@ private fun HexFastScrollbar(
         )
     }
 }
+
 @Composable
 private fun HexSearchBar(
     hexMode: Boolean,
@@ -715,10 +720,18 @@ private fun HexSearchBar(
     onCancel: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 2.dp,
-    ) {
+    val queryState = rememberTextFieldState(initialText = query)
+    val latestQuery by rememberUpdatedState(query)
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { queryState.text.toString() }
+            .distinctUntilChanged()
+            .collect { q ->
+                if (q != latestQuery) onQueryChange(q)
+            }
+    }
+
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -730,8 +743,7 @@ private fun HexSearchBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
+                    state = queryState,
                     placeholder = {
                         Text(
                             stringResource(
@@ -739,13 +751,15 @@ private fun HexSearchBar(
                             ),
                         )
                     },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     isError = invalidInput,
                     supportingText = if (invalidInput) {
                         { Text(stringResource(R.string.hex_search_invalid_hex)) }
                     } else {
                         null
                     },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    onKeyboardAction = { if (!searching && queryState.text.isNotBlank()) onFind() },
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onClose) {
@@ -765,11 +779,13 @@ private fun HexSearchBar(
                 FilterChip(
                     selected = hexMode,
                     onClick = { onModeChange(true) },
+                    shape = RoundedCornerShape(50),
                     label = { Text(stringResource(R.string.hex_search_mode_hex)) },
                 )
                 FilterChip(
                     selected = !hexMode,
                     onClick = { onModeChange(false) },
+                    shape = RoundedCornerShape(50),
                     label = { Text(stringResource(R.string.hex_search_mode_text)) },
                 )
                 Spacer(Modifier.weight(1f))
@@ -784,13 +800,13 @@ private fun HexSearchBar(
                 } else {
                     TextButton(
                         onClick = onFind,
-                        enabled = query.isNotBlank(),
+                        enabled = queryState.text.isNotBlank(),
                     ) {
                         Text(stringResource(R.string.hex_search_find))
                     }
                     TextButton(
                         onClick = onFindNext,
-                        enabled = query.isNotBlank() || hasLastMatch,
+                        enabled = queryState.text.isNotBlank() || hasLastMatch,
                     ) {
                         Text(stringResource(R.string.hex_search_next))
                     }
@@ -804,8 +820,9 @@ private fun HexSearchBar(
             }
         }
     }
-    HorizontalDivider()
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
+
 @Composable
 private fun ByteInspectorPanel(
     inspection: ByteInspection,
@@ -824,16 +841,14 @@ private fun ByteInspectorPanel(
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
     val offsetHex = HexFormatter.formatOffset(inspection.offset, offsetDigits)
     val offsetTitle = stringResource(R.string.hex_inspect_offset, offsetHex, inspection.offset)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 4.dp,
-    ) {
+
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(bottomInsets),
         ) {
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -849,7 +864,7 @@ private fun ByteInspectorPanel(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = AppDimens.MinTouchTarget)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { onCopy("0x$offsetHex") }
                         .padding(horizontal = 4.dp),
@@ -857,8 +872,8 @@ private fun ByteInspectorPanel(
                 ) {
                     Text(
                         text = offsetTitle,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -872,6 +887,7 @@ private fun ByteInspectorPanel(
                 FilterChip(
                     selected = littleEndian,
                     onClick = onToggleEndian,
+                    shape = RoundedCornerShape(50),
                     label = {
                         Text(
                             stringResource(if (littleEndian) R.string.hex_endian_le else R.string.hex_endian_be),
@@ -891,7 +907,7 @@ private fun ByteInspectorPanel(
                     .heightIn(max = 176.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 InspectorPairRow("Int8", inspection.int8, "UInt8", inspection.uint8, onCopy)
                 InspectorPairRow("Int16", inspection.int16, "UInt16", inspection.uint16, onCopy)
@@ -908,6 +924,7 @@ private fun ByteInspectorPanel(
         }
     }
 }
+
 @Composable
 private fun InspectorPairRow(
     leftLabel: String,
@@ -924,6 +941,7 @@ private fun InspectorPairRow(
         InspectorCell(rightLabel, rightValue, onCopy, Modifier.weight(1f))
     }
 }
+
 @Composable
 private fun InspectorCell(
     label: String,
@@ -934,7 +952,7 @@ private fun InspectorCell(
     val missing = stringResource(R.string.hex_missing_value)
     Row(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = AppDimens.MinTouchTarget)
             .clip(RoundedCornerShape(6.dp))
             .clickable(enabled = value != missing) { onCopy(value) }
             .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -942,19 +960,20 @@ private fun InspectorCell(
     ) {
         Text(
             text = "$label:",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.width(56.dp),
         )
         Text(
             text = value,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = JetBrainsMonoFamily,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
+
 @Composable
 private fun GoToOffsetDialog(
     fileSize: Long,
@@ -962,7 +981,7 @@ private fun GoToOffsetDialog(
     onValidateAndJump: (input: String, defaultHex: Boolean) -> OffsetParseResult,
     onDismiss: () -> Unit,
 ) {
-    var input by rememberSaveable { mutableStateOf("") }
+    val inputState = rememberTextFieldState()
     var hexMode by rememberSaveable { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val maxOffset = (fileSize - 1L).coerceAtLeast(0L)
@@ -971,6 +990,21 @@ private fun GoToOffsetDialog(
     }
     val errInvalid = stringResource(R.string.hex_offset_invalid)
     val errOutOfRange = stringResource(R.string.hex_offset_out_of_range, maxHex)
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { inputState.text.toString() }
+            .distinctUntilChanged()
+            .collect { errorMsg = null }
+    }
+
+    val submit: () -> Unit = {
+        when (onValidateAndJump(inputState.text.toString(), hexMode)) {
+            is OffsetParseResult.Valid -> onDismiss()
+            OffsetParseResult.Empty, OffsetParseResult.InvalidFormat -> errorMsg = errInvalid
+            is OffsetParseResult.OutOfRange -> errorMsg = errOutOfRange
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.hex_goto_offset)) },
@@ -978,6 +1012,7 @@ private fun GoToOffsetDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = stringResource(R.string.hex_goto_range, maxHex),
+                    fontFamily = JetBrainsMonoFamily,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -985,17 +1020,18 @@ private fun GoToOffsetDialog(
                     FilterChip(
                         selected = hexMode,
                         onClick = { hexMode = true; errorMsg = null },
+                        shape = RoundedCornerShape(50),
                         label = { Text(stringResource(R.string.hex_mode_hex)) },
                     )
                     FilterChip(
                         selected = !hexMode,
                         onClick = { hexMode = false; errorMsg = null },
+                        shape = RoundedCornerShape(50),
                         label = { Text(stringResource(R.string.hex_mode_dec)) },
                     )
                 }
                 OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it; errorMsg = null },
+                    state = inputState,
                     label = {
                         Text(
                             stringResource(
@@ -1003,22 +1039,17 @@ private fun GoToOffsetDialog(
                             ),
                         )
                     },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     isError = errorMsg != null,
                     supportingText = errorMsg?.let { msg -> { Text(msg) } },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    onKeyboardAction = { submit() },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    when (onValidateAndJump(input, hexMode)) {
-                        is OffsetParseResult.Valid -> onDismiss()
-                        OffsetParseResult.Empty, OffsetParseResult.InvalidFormat -> errorMsg = errInvalid
-                        is OffsetParseResult.OutOfRange -> errorMsg = errOutOfRange
-                    }
-                },
-            ) {
+            TextButton(onClick = submit) {
                 Text(stringResource(android.R.string.ok))
             }
         },
@@ -1029,6 +1060,7 @@ private fun GoToOffsetDialog(
         },
     )
 }
+
 private fun copyToClipboard(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     clipboard?.setPrimaryClip(ClipData.newPlainText("hex", text))

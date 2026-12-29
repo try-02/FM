@@ -2,20 +2,27 @@ package com.fmanager.org.ui.editor
 
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -23,11 +30,13 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,20 +46,15 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -59,38 +63,47 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,10 +113,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
 import com.fmanager.org.data.SessionStore
+import com.fmanager.org.ui.components.AppEmptyState
+import com.fmanager.org.ui.components.AppIcons
+import com.fmanager.org.ui.theme.JetBrainsMonoFamily
 import com.fmanager.org.util.formatSize
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private const val SEARCH_SYMBOL_KEY = "__SEARCH__"
+private val SheetTopShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
 private val EDITOR_SYMBOLS = listOf(
     "⇥" to "\t",
     "{" to "{",
@@ -123,7 +143,6 @@ private val EDITOR_SYMBOLS = listOf(
     ":" to ":",
     "." to ".",
     "," to ",",
-    "🔍" to SEARCH_SYMBOL_KEY,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,7 +159,8 @@ fun EditorScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var menuExpanded by remember { mutableStateOf(false) }
+    var menuSheetOpen by remember { mutableStateOf(false) }
+    var editorFocused by remember { mutableStateOf(false) }
 
     val hideKeyboard: () -> Unit = {
         controller.hideKeyboard()
@@ -178,53 +198,126 @@ fun EditorScreen(
     LaunchedEffect(activeTab?.id) {
         vm.ensureActiveTabLoaded()
     }
-    BackHandler(enabled = ui.immersive) {
+    LaunchedEffect(activeTab?.readOnly, activeTab?.isPagedMode, activeTab?.loading) {
+        if (activeTab == null || activeTab.readOnly || activeTab.isPagedMode || activeTab.loading) {
+            editorFocused = false
+        }
+    }
+    BackHandler(enabled = !menuSheetOpen && ui.immersive) {
         vm.exitImmersive()
     }
-    BackHandler(enabled = !ui.immersive && ui.search.open) {
+    BackHandler(enabled = !menuSheetOpen && !ui.immersive && ui.search.open) {
         hideKeyboard()
         vm.closeSearch()
     }
-    BackHandler(enabled = !ui.immersive && !ui.search.open) {
+    BackHandler(enabled = !menuSheetOpen && !ui.immersive && !ui.search.open) {
         exitEditor()
     }
 
+    val canShowSymbolBar = activeTab != null &&
+        !activeTab.isPagedMode &&
+        !activeTab.readOnly &&
+        !activeTab.loading &&
+        activeTab.errorRes == null
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (!ui.immersive) {
                 Column {
                     TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
                         title = {
                             if (activeTab != null) {
-                                Column {
+                                val openSheetLabel = stringResource(R.string.editor_open_sheet_desc)
+                                val tabCountText = if (ui.tabs.size > 1) {
+                                    pluralStringResource(R.plurals.editor_tab_count, ui.tabs.size, ui.tabs.size)
+                                } else {
+                                    null
+                                }
+                                val dirtyText = if (activeTab.isDirty) {
+                                    stringResource(R.string.editor_unsaved_short)
+                                } else {
+                                    null
+                                }
+                                val roText = if (activeTab.readOnly) {
+                                    stringResource(R.string.editor_read_only_badge)
+                                } else {
+                                    null
+                                }
+                                val binText = if (activeTab.isBinary) {
+                                    stringResource(R.string.editor_binary_badge)
+                                } else {
+                                    null
+                                }
+                                val archiveOrigin = activeTab.archiveOrigin
+                                val archiveText = archiveOrigin?.let {
+                                    stringResource(R.string.editor_inside_archive, it.archiveFile.name)
+                                }
+                                val subtitle = remember(
+                                    tabCountText,
+                                    dirtyText,
+                                    roText,
+                                    binText,
+                                    archiveText,
+                                    activeTab.fontSizeSp,
+                                ) {
+                                    buildList {
+                                        if (tabCountText != null) add(tabCountText)
+                                        if (dirtyText != null) add(dirtyText)
+                                        if (roText != null) add(roText)
+                                        if (binText != null) add(binText)
+                                        if (archiveText != null) add(archiveText)
+                                        if (isEmpty()) add("${activeTab.fontSizeSp.roundToInt()}sp")
+                                    }.joinToString(" • ")
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = openSheetLabel,
+                                        ) {
+                                            if (!activeTab.isPagedMode) controller.flush()
+                                            menuSheetOpen = true
+                                        }
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = activeTab.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (activeTab.isDirty) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.Filled.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                     Text(
-                                        text = if (activeTab.isDirty) "${activeTab.name} •" else activeTab.name,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val zoomLabel = stringResource(
-                                        R.string.editor_zoom_badge,
-                                        activeTab.fontSizeSp.roundToInt(),
-                                    )
-                                    val roBadge = if (activeTab.readOnly) {
-                                        " • ${stringResource(R.string.editor_read_only_badge)}"
-                                    } else {
-                                        ""
-                                    }
-                                    val binBadge = if (activeTab.isBinary) {
-                                        " • ${stringResource(R.string.editor_binary_badge)}"
-                                    } else {
-                                        ""
-                                    }
-                                    val archiveOrigin = activeTab.archiveOrigin
-                                    val archiveBadge = if (archiveOrigin != null) {
-                                        " • ${stringResource(R.string.editor_inside_archive, archiveOrigin.archiveFile.name)}"
-                                    } else {
-                                        ""
-                                    }
-                                    Text(
-                                        text = "$zoomLabel$roBadge$binBadge$archiveBadge",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -263,16 +356,22 @@ fun EditorScreen(
                                             contentDescription = stringResource(R.string.editor_redo),
                                         )
                                     }
+                                    val saveEnabled = activeTab.isDirty && !ui.saving
                                     IconButton(
                                         onClick = {
                                             controller.flush()
                                             vm.saveActiveTab()
                                         },
-                                        enabled = activeTab.isDirty && !ui.saving,
+                                        enabled = saveEnabled,
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Save,
                                             contentDescription = stringResource(R.string.editor_save),
+                                            tint = if (saveEnabled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                            },
                                         )
                                     }
                                 }
@@ -286,77 +385,10 @@ fun EditorScreen(
                                         Icon(
                                             imageVector = Icons.Filled.Search,
                                             contentDescription = stringResource(R.string.editor_search),
-                                        )
-                                    }
-                                }
-                                Box {
-                                    IconButton(onClick = { menuExpanded = true }) {
-                                        Icon(
-                                            imageVector = Icons.Filled.MoreVert,
-                                            contentDescription = stringResource(R.string.editor_more),
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = menuExpanded,
-                                        onDismissRequest = { menuExpanded = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.editor_word_wrap)) },
-                                            trailingIcon = {
-                                                if (activeTab.wordWrap) {
-                                                    Icon(Icons.Filled.Check, contentDescription = null)
-                                                }
-                                            },
-                                            onClick = {
-                                                menuExpanded = false
-                                                vm.toggleWordWrapActiveTab()
-                                            },
-                                        )
-                                        val allowToggleReadOnly = !activeTab.isPagedMode &&
-                                            (activeTab.archiveOrigin == null || activeTab.archiveOrigin.canWriteBack)
-                                        if (allowToggleReadOnly) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.editor_read_only)) },
-                                                trailingIcon = {
-                                                    if (activeTab.readOnly) {
-                                                        Icon(Icons.Filled.Check, contentDescription = null)
-                                                    }
-                                                },
-                                                onClick = {
-                                                    menuExpanded = false
-                                                    vm.toggleReadOnlyActiveTab()
-                                                },
-                                            )
-                                        }
-                                        if (!activeTab.isPagedMode &&
-                                            !activeTab.isBinary &&
-                                            TextMateSetup.scopeForFileName(activeTab.name) != null
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.editor_syntax)) },
-                                                trailingIcon = {
-                                                    if (activeTab.syntaxHighlighting) {
-                                                        Icon(Icons.Filled.Check, contentDescription = null)
-                                                    }
-                                                },
-                                                onClick = {
-                                                    menuExpanded = false
-                                                    vm.toggleSyntaxHighlightingActiveTab()
-                                                },
-                                            )
-                                        }
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.editor_reset_zoom)) },
-                                            onClick = {
-                                                menuExpanded = false
-                                                vm.resetZoomActiveTab()
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.editor_immersive)) },
-                                            onClick = {
-                                                menuExpanded = false
-                                                vm.toggleImmersive()
+                                            tint = if (ui.search.open) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                         )
                                     }
@@ -366,24 +398,6 @@ fun EditorScreen(
                     )
                     if (ui.saving) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    if (ui.tabs.isNotEmpty()) {
-                        EditorTabStrip(
-                            tabs = ui.tabs,
-                            activeIndex = ui.activeTabIndex,
-                            onSelectTab = { index ->
-                                if (index != ui.activeTabIndex) {
-                                    controller.flush()
-                                    vm.selectTab(index)
-                                }
-                            },
-                            onCloseTab = { tabId ->
-                                if (tabId == activeTab?.id) {
-                                    controller.flush()
-                                }
-                                vm.requestCloseTab(tabId)
-                            },
-                        )
                     }
                     if (ui.search.open && activeTab != null && !activeTab.loading && activeTab.errorRes == null) {
                         SearchReplaceBar(
@@ -424,29 +438,19 @@ fun EditorScreen(
             }
         },
         bottomBar = {
-            if (activeTab != null &&
-                !activeTab.isPagedMode &&
-                !activeTab.readOnly &&
-                !activeTab.loading &&
-                activeTab.errorRes == null
-            ) {
-                SymbolToolbar(
-                    onInsert = { value ->
-                        if (value == SEARCH_SYMBOL_KEY) {
-                            controller.flush()
-                            vm.openSearch()
-                        } else {
-                            controller.insertSymbol(value)
-                        }
-                    },
-                )
-            }
+            SymbolToolbarHost(
+                canShow = canShowSymbolBar,
+                editorFocused = editorFocused,
+                onInsert = controller::insertSymbol,
+            )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         Box(
             modifier = Modifier
                 .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
                 .fillMaxSize(),
         ) {
             val errorRes = activeTab?.errorRes
@@ -457,16 +461,24 @@ fun EditorScreen(
                 ) {
                     CircularProgressIndicator()
                 }
-                activeTab == null -> EditorEmptyState(onBackToBrowser = exitEditor)
+                activeTab == null -> AppEmptyState(
+                    icon = AppIcons.File,
+                    title = stringResource(R.string.editor_empty),
+                    description = stringResource(R.string.editor_empty_desc),
+                    actionLabel = stringResource(R.string.editor_back_to_browser),
+                    onAction = exitEditor,
+                )
                 activeTab.loading -> Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator()
                 }
-                errorRes != null -> EditorErrorState(
-                    message = stringResource(errorRes),
-                    onBackToBrowser = exitEditor,
+                errorRes != null -> AppEmptyState(
+                    icon = AppIcons.File,
+                    title = stringResource(errorRes),
+                    actionLabel = stringResource(R.string.editor_back_to_browser),
+                    onAction = exitEditor,
                 )
                 activeTab.isPagedMode -> PagedTextViewer(
                     tab = activeTab,
@@ -513,15 +525,16 @@ fun EditorScreen(
                         onFontSizeChanged = { sp ->
                             vm.updateFontSize(activeTab.id, sp)
                         },
+                        onFocusChanged = { focused ->
+                            editorFocused = focused
+                        },
                         onFlushBuffer = { id, text, line, column, canUndo, canRedo ->
-                            val prev = vm.bufferTextFor(id)
-                            val changed = prev != null && prev != text
                             vm.syncActiveBuffer(
                                 tabId = id,
                                 text = text,
                                 cursorLine = line,
                                 cursorColumn = column,
-                                isDirty = changed,
+                                isDirty = false,
                                 canUndo = canUndo,
                                 canRedo = canRedo,
                             )
@@ -548,6 +561,334 @@ fun EditorScreen(
             }
         }
     }
+
+    if (menuSheetOpen && activeTab != null) {
+        EditorMenuSheet(
+            tabs = ui.tabs,
+            activeIndex = ui.activeTabIndex,
+            activeTab = activeTab,
+            onSelectTab = { index ->
+                if (index != ui.activeTabIndex) {
+                    controller.flush()
+                    vm.selectTab(index)
+                }
+            },
+            onCloseTab = { tabId ->
+                if (tabId == activeTab.id) {
+                    controller.flush()
+                }
+                vm.requestCloseTab(tabId)
+            },
+            onToggleWordWrap = vm::toggleWordWrapActiveTab,
+            onToggleSyntax = vm::toggleSyntaxHighlightingActiveTab,
+            onToggleReadOnly = vm::toggleReadOnlyActiveTab,
+            onStepFontSize = vm::stepFontSizeActiveTab,
+            onResetZoom = vm::resetZoomActiveTab,
+            onToggleImmersive = vm::toggleImmersive,
+            onDismiss = { menuSheetOpen = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditorMenuSheet(
+    tabs: List<EditorTab>,
+    activeIndex: Int,
+    activeTab: EditorTab,
+    onSelectTab: (Int) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onToggleWordWrap: () -> Unit,
+    onToggleSyntax: () -> Unit,
+    onToggleReadOnly: () -> Unit,
+    onStepFontSize: (Float) -> Unit,
+    onResetZoom: () -> Unit,
+    onToggleImmersive: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    val scope = rememberCoroutineScope()
+    val hideThen: (() -> Unit) -> Unit = { action ->
+        scope.launch { sheetState.hide() }.invokeOnCompletion {
+            if (!sheetState.isVisible) {
+                onDismiss()
+                action()
+            }
+        }
+    }
+    val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+    val allowToggleReadOnly = !activeTab.isPagedMode &&
+        (activeTab.archiveOrigin == null || activeTab.archiveOrigin.canWriteBack)
+    val allowToggleSyntax = !activeTab.isPagedMode &&
+        !activeTab.isBinary &&
+        TextMateSetup.scopeForFileName(activeTab.name) != null
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = SheetTopShape,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .windowInsetsPadding(bottomInsets)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.editor_tabs_section),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .semantics { heading() },
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                tabs.forEachIndexed { index, tab ->
+                    val isSelected = index == activeIndex
+                    val tabBg = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    }
+                    val tabFg = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(tabBg)
+                            .clickable {
+                                if (isSelected) {
+                                    hideThen {}
+                                } else {
+                                    hideThen { onSelectTab(index) }
+                                }
+                            }
+                            .heightIn(min = 48.dp)
+                            .padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (tab.isDirty) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.primary,
+                                    ),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = tab.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = tabFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { hideThen { onCloseTab(tab.id) } },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.editor_close_tab, tab.name),
+                                tint = tabFg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+            Text(
+                text = stringResource(R.string.editor_settings_section),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .semantics { heading() },
+            )
+            EditorSheetSwitchRow(
+                label = stringResource(R.string.editor_word_wrap),
+                checked = activeTab.wordWrap,
+                onToggle = onToggleWordWrap,
+            )
+            if (allowToggleSyntax) {
+                EditorSheetSwitchRow(
+                    label = stringResource(R.string.editor_syntax),
+                    checked = activeTab.syntaxHighlighting,
+                    onToggle = onToggleSyntax,
+                )
+            }
+            if (allowToggleReadOnly) {
+                EditorSheetSwitchRow(
+                    label = stringResource(R.string.editor_read_only),
+                    checked = activeTab.readOnly,
+                    onToggle = onToggleReadOnly,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable { hideThen(onToggleImmersive) }
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.editor_immersive),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.editor_font_size_label),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (abs(activeTab.fontSizeSp - SessionStore.DEFAULT_FONT_SP) > 0.1f) {
+                        Text(
+                            text = stringResource(R.string.editor_reset),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onResetZoom)
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { onStepFontSize(-1f) },
+                    enabled = activeTab.fontSizeSp > SessionStore.MIN_FONT_SP,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Remove,
+                        contentDescription = stringResource(R.string.editor_zoom_out),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.editor_zoom_badge, activeTab.fontSizeSp.roundToInt()),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                IconButton(
+                    onClick = { onStepFontSize(1f) },
+                    enabled = activeTab.fontSizeSp < SessionStore.MAX_FONT_SP,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = stringResource(R.string.editor_zoom_in),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorSheetSwitchRow(
+    label: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Switch, onClick = onToggle)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SymbolToolbarHost(
+    canShow: Boolean,
+    editorFocused: Boolean,
+    onInsert: (String) -> Unit,
+) {
+    if (!canShow || !editorFocused) return
+    val imeVisible = WindowInsets.isImeVisible
+    if (!imeVisible) return
+    SymbolToolbar(onInsert = onInsert)
+}
+
+@Composable
+private fun SymbolToolbar(onInsert: (String) -> Unit) {
+    val bottomInsets = WindowInsets.navigationBars
+        .union(WindowInsets.ime)
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+    val tabDesc = stringResource(R.string.symbol_tab)
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(bottomInsets)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EDITOR_SYMBOLS.forEach { (label, value) ->
+                    val desc = if (value == "\t") {
+                        tabDesc
+                    } else {
+                        stringResource(R.string.symbol_insert, label)
+                    }
+                    TextButton(
+                        onClick = { onInsert(value) },
+                        shape = MaterialTheme.shapes.extraSmall,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = desc },
+                    ) {
+                        Text(
+                            text = label,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -565,10 +906,27 @@ private fun SearchReplaceBar(
     onReplaceAll: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 2.dp,
-    ) {
+    val findState = rememberTextFieldState(initialText = search.query)
+    val replaceState = rememberTextFieldState(initialText = search.replacement)
+    val latestQuery by rememberUpdatedState(search.query)
+    val latestReplacement by rememberUpdatedState(search.replacement)
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { findState.text.toString() }
+            .distinctUntilChanged()
+            .collect { q ->
+                if (q != latestQuery) onQueryChange(q)
+            }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { replaceState.text.toString() }
+            .distinctUntilChanged()
+            .collect { r ->
+                if (r != latestReplacement) onReplacementChange(r)
+            }
+    }
+
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -580,13 +938,12 @@ private fun SearchReplaceBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
-                    value = search.query,
-                    onValueChange = onQueryChange,
+                    state = findState,
                     placeholder = { Text(stringResource(R.string.editor_find_hint)) },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     isError = search.invalidRegex,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onNext() }),
+                    onKeyboardAction = { onNext() },
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(4.dp))
@@ -681,10 +1038,9 @@ private fun SearchReplaceBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
-                        value = search.replacement,
-                        onValueChange = onReplacementChange,
+                        state = replaceState,
                         placeholder = { Text(stringResource(R.string.editor_replace_hint)) },
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(4.dp))
@@ -704,96 +1060,7 @@ private fun SearchReplaceBar(
             }
         }
     }
-    HorizontalDivider()
-}
-
-@Composable
-private fun EditorTabStrip(
-    tabs: List<EditorTab>,
-    activeIndex: Int,
-    onSelectTab: (Int) -> Unit,
-    onCloseTab: (String) -> Unit,
-) {
-    val safeIndex = activeIndex.coerceIn(0, tabs.lastIndex)
-    PrimaryScrollableTabRow(
-        selectedTabIndex = safeIndex,
-        edgePadding = 4.dp,
-    ) {
-        tabs.forEachIndexed { index, tab ->
-            Tab(
-                selected = index == safeIndex,
-                onClick = { onSelectTab(index) },
-                text = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (tab.isDirty) "• ${tab.name}" else tab.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 160.dp),
-                        )
-                        IconButton(
-                            onClick = { onCloseTab(tab.id) },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.editor_close_tab, tab.name),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SymbolToolbar(onInsert: (String) -> Unit) {
-    val bottomInsets = WindowInsets.navigationBars
-        .union(WindowInsets.ime)
-        .union(WindowInsets.displayCutout)
-        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-    val tabDesc = stringResource(R.string.symbol_tab)
-    val searchDesc = stringResource(R.string.editor_search)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
-    ) {
-        Column {
-            HorizontalDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(bottomInsets)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                EDITOR_SYMBOLS.forEach { (label, value) ->
-                    val desc = when (value) {
-                        "\t" -> tabDesc
-                        SEARCH_SYMBOL_KEY -> searchDesc
-                        else -> stringResource(R.string.symbol_insert, label)
-                    }
-                    TextButton(
-                        onClick = { onInsert(value) },
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = desc },
-                    ) {
-                        Text(
-                            text = label,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable
@@ -872,7 +1139,7 @@ private fun PagedTextViewer(
                 }
             }
         }
-        HorizontalDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val vScroll = rememberScrollState()
         val hScroll = rememberScrollState()
         LaunchedEffect(tab.pagedPageIndex) {
@@ -889,14 +1156,14 @@ private fun PagedTextViewer(
         ) {
             Text(
                 text = annotatedContent,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = JetBrainsMonoFamily,
                 fontSize = tab.fontSizeSp.sp,
                 lineHeight = (tab.fontSizeSp * 1.4f).sp,
                 softWrap = tab.wordWrap,
             )
         }
-        HorizontalDivider()
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -949,56 +1216,6 @@ private fun PagedTextViewer(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun EditorEmptyState(onBackToBrowser: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = stringResource(R.string.editor_empty),
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.editor_empty_desc),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(20.dp))
-        Button(onClick = onBackToBrowser) {
-            Text(stringResource(R.string.editor_back_to_browser))
-        }
-    }
-}
-
-@Composable
-private fun EditorErrorState(message: String, onBackToBrowser: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(20.dp))
-        Button(onClick = onBackToBrowser) {
-            Text(stringResource(R.string.editor_back_to_browser))
         }
     }
 }

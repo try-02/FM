@@ -1,14 +1,17 @@
 package com.fmanager.org.ui.archive
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -33,21 +37,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -55,17 +56,14 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
@@ -77,6 +75,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,7 +83,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,24 +95,32 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
+import com.fmanager.org.data.FileRepository
 import com.fmanager.org.data.archive.ArchiveEditOrigin
+import com.fmanager.org.data.archive.ArchiveFormat
 import com.fmanager.org.data.archive.ConflictAction
+import com.fmanager.org.ui.components.AppEmptyState
+import com.fmanager.org.ui.components.AppFileRow
+import com.fmanager.org.ui.components.AppIcons
+import com.fmanager.org.ui.components.AppListSkeleton
+import com.fmanager.org.ui.components.AppSelectMark
+import com.fmanager.org.ui.theme.JetBrainsMonoFamily
 import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-private val PREVIEW_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
+
+private val PREVIEW_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArchiveScreen(
@@ -141,6 +147,7 @@ fun ArchiveScreen(
             null
         }
     }
+
     LaunchedEffect(locale) {
         vm.refreshIfLocaleChanged(locale)
     }
@@ -185,6 +192,7 @@ fun ArchiveScreen(
             }
         }
     }
+
     BackHandler {
         when {
             selecting -> vm.clearSelection()
@@ -192,68 +200,83 @@ fun ArchiveScreen(
             else -> onBack()
         }
     }
+
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            if (selecting) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            pluralStringResource(
-                                R.plurals.selected_count,
-                                ui.selected.size,
-                                ui.selected.size,
-                            ),
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = vm::clearSelection) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.top_clear))
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = vm::selectAll) {
-                            Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.top_select_all))
-                        }
-                    },
-                )
-            } else {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = ui.archiveFile?.name ?: stringResource(R.string.archive_title),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = {
-                                if (!vm.goUp()) onBack()
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.back),
+            AnimatedContent(
+                targetState = selecting,
+                transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
+                label = "archiveTopBar",
+            ) { isSelecting ->
+                if (isSelecting) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                pluralStringResource(
+                                    R.plurals.selected_count,
+                                    ui.selected.size,
+                                    ui.selected.size,
+                                ),
                             )
-                        }
-                    },
-                    actions = {
-                        if (!ui.loading && !ui.readError) {
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = vm::clearSelection) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.top_clear))
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = vm::selectAll) {
+                                Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.top_select_all))
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                    )
+                } else {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = ui.archiveFile?.name ?: stringResource(R.string.archive_title),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        navigationIcon = {
                             IconButton(
-                                onClick = vm::requestExtractAll,
-                                enabled = !opActive,
+                                onClick = {
+                                    if (!vm.goUp()) onBack()
+                                },
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = stringResource(R.string.archive_extract_all),
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.back),
                                 )
                             }
-                        }
-                        IconButton(onClick = vm::retry) {
-                            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.top_refresh))
-                        }
-                    },
-                )
+                        },
+                        actions = {
+                            if (!ui.loading && !ui.readError) {
+                                IconButton(
+                                    onClick = vm::requestExtractAll,
+                                    enabled = !opActive,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = stringResource(R.string.archive_extract_all),
+                                    )
+                                }
+                            }
+                            IconButton(onClick = vm::retry) {
+                                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.top_refresh))
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
+                    )
+                }
             }
         },
         bottomBar = {
@@ -312,74 +335,61 @@ fun ArchiveScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text(
                     text = stringResource(R.string.archive_preview_preparing),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
             when {
-                ui.loading -> Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    CircularProgressIndicator()
-                    Spacer(Modifier.height(12.dp))
+                ui.loading -> Column(modifier = Modifier.fillMaxSize()) {
                     Text(
                         text = stringResource(R.string.archive_loading_entries, ui.loadingEntriesCount),
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
+                    AppListSkeleton()
                 }
                 ui.readError -> Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(
-                        text = stringResource(ui.errorTextRes ?: R.string.archive_error_corrupt),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    val errorDetail = ui.errorDetail
-                    if (!errorDetail.isNullOrBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = errorDetail,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = vm::retry) {
-                        Text(stringResource(R.string.hex_retry))
-                    }
-                }
-                ui.items.isEmpty() -> Box(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.archive_empty),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                    val detail = ui.errorDetail
+                    AppEmptyState(
+                        icon = AppIcons.FileArchive,
+                        title = stringResource(ui.errorTextRes ?: R.string.archive_error_corrupt),
+                        description = detail?.takeIf { it.isNotBlank() },
+                        actionLabel = stringResource(R.string.hex_retry),
+                        onAction = vm::retry,
                     )
                 }
+                ui.items.isEmpty() -> AppEmptyState(
+                    icon = AppIcons.Folder,
+                    title = stringResource(R.string.archive_empty),
+                )
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                 ) {
                     items(
                         items = ui.items,
                         key = { it.path },
                         contentType = { it.isDir },
                     ) { item ->
-                        ArchiveRow(
-                            item = item,
-                            selected = item.path in ui.selected,
+                        val isSelected = item.path in ui.selected
+                        val meta = buildString {
+                            if (item.sizeText.isNotEmpty()) append(item.sizeText)
+                            if (item.dateText.isNotEmpty()) {
+                                if (isNotEmpty()) append(" • ")
+                                append(item.dateText)
+                            }
+                        }
+                        AppFileRow(
+                            title = item.name,
+                            subtitle = meta,
+                            icon = archiveIconFor(item),
+                            selected = isSelected,
                             selecting = selecting,
                             onClick = {
                                 when {
@@ -389,12 +399,33 @@ fun ArchiveScreen(
                                 }
                             },
                             onLongClick = { vm.toggleSelect(item) },
+                            trailing = if (item.isEncrypted || selecting) {
+                                {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (item.isEncrypted) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            if (selecting) Spacer(Modifier.width(8.dp))
+                                        }
+                                        if (selecting) {
+                                            AppSelectMark(selected = isSelected)
+                                        }
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
             }
         }
     }
+
     when (val prompt = ui.prompt) {
         is ArchivePrompt.ExtractDestination -> ExtractDestinationDialog(
             archiveName = prompt.archiveName,
@@ -419,6 +450,7 @@ fun ArchiveScreen(
         null -> Unit
     }
 }
+
 @Composable
 private fun ArchiveProgressSlot(vm: ArchiveViewModel, contentInsets: WindowInsets) {
     val progress by vm.opProgress.collectAsStateWithLifecycle()
@@ -456,6 +488,7 @@ private fun ArchiveProgressSlot(vm: ArchiveViewModel, contentInsets: WindowInset
                         if (detail.isNotEmpty()) {
                             Text(
                                 text = detail,
+                                fontFamily = JetBrainsMonoFamily,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -477,6 +510,7 @@ private fun ArchiveProgressSlot(vm: ArchiveViewModel, contentInsets: WindowInset
         }
     }
 }
+
 @Composable
 private fun ArchiveBreadcrumb(
     rootName: String,
@@ -498,33 +532,51 @@ private fun ArchiveBreadcrumb(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         segments.forEachIndexed { idx, (path, label) ->
             if (idx > 0) {
-                Text(
-                    text = "›",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.semantics { hideFromAccessibility() },
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .semantics { hideFromAccessibility() },
                 )
             }
             val isLast = idx == segments.lastIndex
-            if (isLast) {
-                Text(
-                    text = label,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            } else {
-                TextButton(onClick = { onNavigate(path) }) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (isLast) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = if (isLast) {
+                    null
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                },
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .heightIn(min = 32.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(enabled = !isLast) { onNavigate(path) },
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
                     Text(
                         text = label,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isLast) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                     )
                 }
@@ -532,100 +584,7 @@ private fun ArchiveBreadcrumb(
         }
     }
 }
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ArchiveRow(
-    item: ArchiveUiItem,
-    selected: Boolean,
-    selecting: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-) {
-    val rowBg = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val meta = buildString {
-        if (item.sizeText.isNotEmpty()) append(item.sizeText)
-        if (item.dateText.isNotEmpty()) {
-            if (isNotEmpty()) append(" • ")
-            append(item.dateText)
-        }
-    }
-    ListItem(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(rowBg)
-            .then(
-                if (selecting) Modifier.semantics { this.selected = selected }
-                else Modifier
-            )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        supportingContent = if (meta.isNotEmpty()) {
-            { Text(text = meta, style = MaterialTheme.typography.bodySmall) }
-        } else {
-            null
-        },
-        leadingContent = {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = archiveIconFor(item),
-                    contentDescription = null,
-                    tint = if (selected) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (item.isEncrypted) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    if (selecting) Spacer(Modifier.width(8.dp))
-                }
-                if (selecting) {
-                    ArchiveSelectMark(selected)
-                }
-            }
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-    ) {
-        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-@Composable
-private fun ArchiveSelectMark(selected: Boolean) {
-    Box(
-        modifier = Modifier
-            .size(24.dp)
-            .clip(CircleShape)
-            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-            .then(
-                if (selected) Modifier
-                else Modifier.border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
+
 @Composable
 private fun ArchiveSelectionBar(
     singleFile: ArchiveUiItem?,
@@ -637,53 +596,96 @@ private fun ArchiveSelectionBar(
     contentInsets: WindowInsets,
 ) {
     var moreExpanded by remember { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(contentInsets)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            TextButton(onClick = onExtract, enabled = enabled) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.Download, contentDescription = null)
-                    Text(stringResource(R.string.archive_extract_selected), style = MaterialTheme.typography.labelSmall)
-                }
-            }
-            if (singleFile != null) {
-                Box {
-                    TextButton(onClick = { moreExpanded = true }, enabled = enabled) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = null)
-                            Text(stringResource(R.string.action_more), style = MaterialTheme.typography.labelSmall)
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(contentInsets)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArchiveActionButton(
+                    icon = Icons.Filled.Download,
+                    label = stringResource(R.string.archive_extract_selected),
+                    enabled = enabled,
+                    onClick = onExtract,
+                    modifier = Modifier.weight(1f),
+                )
+                if (singleFile != null) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        ArchiveActionButton(
+                            icon = Icons.Filled.MoreVert,
+                            label = stringResource(R.string.action_more),
+                            enabled = enabled,
+                            onClick = { moreExpanded = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        DropdownMenu(
+                            expanded = moreExpanded,
+                            onDismissRequest = { moreExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_edit_as_text)) },
+                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                onClick = { moreExpanded = false; onEditText() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_open_hex)) },
+                                leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) },
+                                onClick = { moreExpanded = false; onOpenHex() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_open_with)) },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                                },
+                                onClick = { moreExpanded = false; onOpenExternal() },
+                            )
                         }
-                    }
-                    DropdownMenu(
-                        expanded = moreExpanded,
-                        onDismissRequest = { moreExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_edit_as_text)) },
-                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                            onClick = { moreExpanded = false; onEditText() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_open_hex)) },
-                            leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null) },
-                            onClick = { moreExpanded = false; onOpenHex() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_open_with)) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-                            onClick = { moreExpanded = false; onOpenExternal() },
-                        )
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun ArchiveActionButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tint: Color = if (enabled) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    }
+    Column(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 private fun ExtractDestinationDialog(
     archiveName: String,
@@ -693,14 +695,14 @@ private fun ExtractDestinationDialog(
     onDismiss: () -> Unit,
 ) {
     val subPath = remember(parentDir, subfolderName) { File(parentDir, subfolderName).absolutePath }
-    var dest by rememberSaveable(archiveName, subPath) { mutableStateOf(subPath) }
+    val destState = rememberTextFieldState(initialText = subPath)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.archive_extract_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
-                    onClick = { dest = subPath },
+                    onClick = { destState.edit { replace(0, length, subPath) } },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -710,7 +712,7 @@ private fun ExtractDestinationDialog(
                     )
                 }
                 TextButton(
-                    onClick = { dest = parentDir },
+                    onClick = { destState.edit { replace(0, length, parentDir) } },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -720,17 +722,17 @@ private fun ExtractDestinationDialog(
                     )
                 }
                 OutlinedTextField(
-                    value = dest,
-                    onValueChange = { dest = it },
+                    state = destState,
                     label = { Text(stringResource(R.string.archive_extract_dest_hint)) },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(dest) },
-                enabled = dest.isNotBlank(),
+                onClick = { onConfirm(destState.text.toString()) },
+                enabled = destState.text.isNotBlank(),
             ) {
                 Text(stringResource(R.string.archive_extract_selected))
             }
@@ -740,6 +742,7 @@ private fun ExtractDestinationDialog(
         },
     )
 }
+
 @Composable
 fun ArchivePasswordDialog(
     wrongPassword: Boolean,
@@ -796,6 +799,7 @@ fun ArchivePasswordDialog(
         },
     )
 }
+
 @Composable
 private fun ArchiveConflictDialog(
     incomingPath: String,
@@ -861,11 +865,14 @@ private fun ArchiveConflictDialog(
         },
     )
 }
+
 private fun archiveIconFor(item: ArchiveUiItem): ImageVector = when {
-    item.isDir -> Icons.Filled.Folder
-    item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in PREVIEW_IMAGE_EXTS -> Icons.Filled.Image
-    else -> Icons.AutoMirrored.Filled.InsertDriveFile
+    item.isDir -> AppIcons.Folder
+    ArchiveFormat.detect(item.name, allowApk = false) != null -> AppIcons.FileArchive
+    FileRepository.extensionLower(item.name) in PREVIEW_IMAGE_EXTS -> AppIcons.FileImage
+    else -> AppIcons.File
 }
+
 private suspend fun openCachedWithSystem(context: Context, file: File) {
     try {
         val appContext = context.applicationContext

@@ -7,7 +7,6 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +33,6 @@ import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 import kotlin.math.abs
 
-@Stable
 class SoraEditorController {
     internal var holder: SoraEditorHolder? = null
 
@@ -86,6 +84,7 @@ internal class SoraEditorHolder(
     var currentTabId: String? = null
     var lastLoadToken: String? = null
     var isSettingProgrammatically: Boolean = false
+    private var dirtySinceLastFlush: Boolean = false
     var appliedWordWrap: Boolean? = null
     var appliedReadOnly: Boolean? = null
     var appliedFontSp: Float = Float.NaN
@@ -97,7 +96,8 @@ internal class SoraEditorHolder(
     private var onContentMutated: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
     private var onUndoRedoChanged: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
     private var onFontSizeChanged: ((Float) -> Unit)? = null
-    private var onFlushBuffer: ((tabId: String, text: String, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+    private var onFocusChanged: ((Boolean) -> Unit)? = null
+    private var onFlushBuffer: ((tabId: String, text: String?, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
 
     init {
         editor.layoutParams = ViewGroup.LayoutParams(
@@ -116,8 +116,14 @@ internal class SoraEditorHolder(
         } finally {
             isSettingProgrammatically = false
         }
+        editor.setOnFocusChangeListener { _, hasFocus ->
+            if (!released) {
+                onFocusChanged?.invoke(hasFocus)
+            }
+        }
         editor.subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
             if (released || isSettingProgrammatically) return@subscribeEvent
+            dirtySinceLastFlush = true
             onContentMutated?.invoke(editor.canUndo(), editor.canRedo())
         }
         editor.subscribeEvent(TextSizeChangeEvent::class.java) { event, _ ->
@@ -141,11 +147,13 @@ internal class SoraEditorHolder(
         onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
         onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
         onFontSizeChanged: (Float) -> Unit,
-        onFlushBuffer: (tabId: String, text: String, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
+        onFocusChanged: (Boolean) -> Unit,
+        onFlushBuffer: (tabId: String, text: String?, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
     ) {
         this.onContentMutated = onContentMutated
         this.onUndoRedoChanged = onUndoRedoChanged
         this.onFontSizeChanged = onFontSizeChanged
+        this.onFocusChanged = onFocusChanged
         this.onFlushBuffer = onFlushBuffer
     }
 
@@ -171,6 +179,7 @@ internal class SoraEditorHolder(
         } finally {
             isSettingProgrammatically = false
         }
+        dirtySinceLastFlush = false
         appliedWordWrap = null
         appliedReadOnly = null
         if (initialLine > 0 || initialColumn > 0) {
@@ -278,6 +287,7 @@ internal class SoraEditorHolder(
         if (released || !editor.isEditable) return
         if (editor.canUndo()) {
             editor.undo()
+            dirtySinceLastFlush = true
             onUndoRedoChanged?.invoke(editor.canUndo(), editor.canRedo())
         }
     }
@@ -286,6 +296,7 @@ internal class SoraEditorHolder(
         if (released || !editor.isEditable) return
         if (editor.canRedo()) {
             editor.redo()
+            dirtySinceLastFlush = true
             onUndoRedoChanged?.invoke(editor.canUndo(), editor.canRedo())
         }
     }
@@ -293,6 +304,7 @@ internal class SoraEditorHolder(
     fun insertSymbol(symbol: String) {
         if (released || !editor.isEditable) return
         editor.commitText(symbol)
+        dirtySinceLastFlush = true
         onContentMutated?.invoke(editor.canUndo(), editor.canRedo())
     }
 
@@ -301,6 +313,7 @@ internal class SoraEditorHolder(
         val content = editor.text
         if (startIndex < 0 || endIndex > content.length || startIndex > endIndex) return false
         content.replace(startIndex, endIndex, replacement)
+        dirtySinceLastFlush = true
         flushToCallback()
         return true
     }
@@ -312,6 +325,7 @@ internal class SoraEditorHolder(
             return false
         }
         content.replace(0, content.length, newText)
+        dirtySinceLastFlush = true
         flushToCallback()
         return true
     }
@@ -329,7 +343,12 @@ internal class SoraEditorHolder(
     fun flushToCallback() {
         if (released) return
         val tabId = currentTabId ?: return
-        val text = editor.text.toString()
+        val text = if (dirtySinceLastFlush) {
+            dirtySinceLastFlush = false
+            editor.text.toString()
+        } else {
+            null
+        }
         val cursor = editor.cursor
         val line = cursor.leftLine.coerceAtLeast(0)
         val column = cursor.leftColumn.coerceAtLeast(0)
@@ -341,9 +360,11 @@ internal class SoraEditorHolder(
         flushToCallback()
         hideKeyboard()
         released = true
+        editor.onFocusChangeListener = null
         onContentMutated = null
         onUndoRedoChanged = null
         onFontSizeChanged = null
+        onFocusChanged = null
         onFlushBuffer = null
         editor.setEditorLanguage(EmptyLanguage())
         editor.release()
@@ -419,7 +440,8 @@ fun SoraEditorView(
     onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     onFontSizeChanged: (Float) -> Unit,
-    onFlushBuffer: (tabId: String, text: String, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onFlushBuffer: (tabId: String, text: String?, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val appContext = LocalContext.current.applicationContext
@@ -447,6 +469,7 @@ fun SoraEditorView(
     val latestOnMutated = rememberUpdatedState(onContentMutated)
     val latestOnUndoRedo = rememberUpdatedState(onUndoRedoChanged)
     val latestOnFontSize = rememberUpdatedState(onFontSizeChanged)
+    val latestOnFocusChanged = rememberUpdatedState(onFocusChanged)
     val latestOnFlush = rememberUpdatedState(onFlushBuffer)
 
     AndroidView(
@@ -458,12 +481,14 @@ fun SoraEditorView(
                 onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) },
                 onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) },
                 onFontSizeChanged = { sp -> latestOnFontSize.value(sp) },
+                onFocusChanged = { focused -> latestOnFocusChanged.value(focused) },
                 onFlushBuffer = { id, content, line, column, canUndo, canRedo ->
                     latestOnFlush.value(id, content, line, column, canUndo, canRedo)
                 },
             )
             editor.tag = holder
             controller.holder = holder
+            latestOnFocusChanged.value(editor.hasFocus())
             editor
         },
         update = { editor ->
@@ -472,6 +497,7 @@ fun SoraEditorView(
                 onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) },
                 onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) },
                 onFontSizeChanged = { sp -> latestOnFontSize.value(sp) },
+                onFocusChanged = { focused -> latestOnFocusChanged.value(focused) },
                 onFlushBuffer = { id, content, line, column, canUndo, canRedo ->
                     latestOnFlush.value(id, content, line, column, canUndo, canRedo)
                 },

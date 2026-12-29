@@ -152,6 +152,7 @@
     <!-- Search -->
     <string name="search_name_hint">File or folder name</string>
     <string name="search_content_hint">Text inside file (optional)</string>
+    <string name="search_clear_query">Clear text</string>
     <string name="search_scope_current">Current folder</string>
     <string name="search_scope_internal">Internal storage</string>
     <string name="search_start">Search</string>
@@ -194,6 +195,16 @@
     <string name="editor_redo">Redo</string>
     <string name="editor_search">Find &amp; replace</string>
     <string name="editor_more">Editor options</string>
+    <string name="editor_open_sheet_desc">Tabs and editor settings</string>
+    <string name="editor_tabs_section">OPEN TABS</string>
+    <string name="editor_settings_section">EDITOR SETTINGS</string>
+    <plurals name="editor_tab_count">
+        <item quantity="one">%d tab</item>
+        <item quantity="other">%d tabs</item>
+    </plurals>
+    <string name="editor_unsaved_short">unsaved</string>
+    <string name="editor_font_size_label">Text size</string>
+    <string name="editor_reset">Reset (14sp)</string>
     <string name="editor_close_tab">Close %s</string>
     <string name="editor_word_wrap">Word wrap</string>
     <string name="editor_read_only">Read-only</string>

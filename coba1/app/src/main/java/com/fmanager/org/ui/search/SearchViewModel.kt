@@ -1,4 +1,6 @@
 package com.fmanager.org.ui.search
+
+import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +21,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+
+data class SearchProgressUi(
+    val scannedCount: Int = 0,
+    val currentDirLabel: String = "",
+)
+
 data class SearchUi(
     val scopeDir: File = FileRepository.storageRoot,
     val useInternalRoot: Boolean = false,
@@ -35,13 +43,12 @@ data class SearchUi(
     val hasSearched: Boolean = false,
     val invalidRegex: Boolean = false,
     val invalidSize: Boolean = false,
-    val scannedCount: Int = 0,
-    val currentDirLabel: String = "",
-    val results: List<SearchResultItem> = emptyList(),
+    val resultCount: Int = 0,
     val capped: Boolean = false,
 ) {
     val activeRoot: File
         get() = if (useInternalRoot) FileRepository.storageRoot else scopeDir
+
     val hasActiveExtraFilters: Boolean
         get() = contentQuery.isNotEmpty() ||
             nameMode != NameMatchMode.CONTAINS ||
@@ -50,13 +57,24 @@ data class SearchUi(
             minSizeKbInput.isNotBlank() ||
             maxSizeKbInput.isNotBlank()
 }
+
 class SearchViewModel(
     private val prefs: Prefs,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(restoreInitialState())
     val ui: StateFlow<SearchUi> = _ui.asStateFlow()
+
+    private val _progress = MutableStateFlow(SearchProgressUi())
+    val progress: StateFlow<SearchProgressUi> = _progress.asStateFlow()
+
+    private val _results = MutableStateFlow<List<SearchResultItem>>(emptyList())
+    val results: StateFlow<List<SearchResultItem>> = _results.asStateFlow()
+
+    private val accumulatedResults = ArrayList<SearchResultItem>(256)
+    private var lastResultsEmitMs: Long = 0L
     private var searchJob: Job? = null
+
     private fun restoreInitialState(): SearchUi {
         val scopePath = savedStateHandle.get<String>(KEY_SCOPE_PATH)?.takeIf { it.isNotEmpty() }
         val scopeDir = if (scopePath != null) File(scopePath) else FileRepository.storageRoot
@@ -88,8 +106,12 @@ class SearchViewModel(
             filtersExpanded = savedStateHandle.get<Boolean>(KEY_FILTERS_EXPANDED) ?: false,
         )
     }
+
     fun prepareForFolder(folder: File) {
         stopSearch()
+        accumulatedResults.clear()
+        _results.value = emptyList()
+        _progress.value = SearchProgressUi()
         val atRoot = folder.absolutePath == FileRepository.storageRoot.absolutePath
         val showHidden = prefs.showHidden.value
         savedStateHandle[KEY_SCOPE_PATH] = folder.absolutePath
@@ -103,56 +125,65 @@ class SearchViewModel(
                 hasSearched = false,
                 invalidRegex = false,
                 invalidSize = false,
-                scannedCount = 0,
-                currentDirLabel = "",
-                results = emptyList(),
+                resultCount = 0,
                 capped = false,
             )
         }
     }
+
     fun updateNameQuery(q: String) {
         savedStateHandle[KEY_NAME_QUERY] = q
         _ui.update { it.copy(nameQuery = q, invalidRegex = false) }
     }
+
     fun updateContentQuery(q: String) {
         savedStateHandle[KEY_CONTENT_QUERY] = q
         _ui.update { it.copy(contentQuery = q) }
     }
+
     fun setUseInternalRoot(internalRoot: Boolean) {
         savedStateHandle[KEY_USE_INTERNAL] = internalRoot
         _ui.update { it.copy(useInternalRoot = internalRoot) }
     }
+
     fun setNameMode(mode: NameMatchMode) {
         savedStateHandle[KEY_NAME_MODE] = mode.name
         _ui.update { it.copy(nameMode = mode, invalidRegex = false) }
     }
+
     fun toggleCaseSensitive() {
         val next = !_ui.value.caseSensitive
         savedStateHandle[KEY_CASE_SENSITIVE] = next
         _ui.update { it.copy(caseSensitive = next) }
     }
+
     fun setTypeFilter(type: SearchTypeFilter) {
         savedStateHandle[KEY_TYPE_FILTER] = type.name
         _ui.update { it.copy(typeFilter = type) }
     }
+
     fun toggleIncludeHidden() {
         val next = !_ui.value.includeHidden
         savedStateHandle[KEY_INCLUDE_HIDDEN] = next
         _ui.update { it.copy(includeHidden = next) }
     }
+
     fun updateMinSizeKb(input: String) {
         savedStateHandle[KEY_MIN_SIZE_KB] = input
         _ui.update { it.copy(minSizeKbInput = input, invalidSize = false) }
     }
+
     fun updateMaxSizeKb(input: String) {
         savedStateHandle[KEY_MAX_SIZE_KB] = input
         _ui.update { it.copy(maxSizeKbInput = input, invalidSize = false) }
     }
+
     fun toggleFiltersExpanded() {
         val next = !_ui.value.filtersExpanded
         savedStateHandle[KEY_FILTERS_EXPANDED] = next
         _ui.update { it.copy(filtersExpanded = next) }
     }
+
     fun clearFilters() {
         val showHidden = prefs.showHidden.value
         savedStateHandle[KEY_CONTENT_QUERY] = ""
@@ -176,6 +207,7 @@ class SearchViewModel(
             )
         }
     }
+
     fun startSearch(locale: Locale = Locale.getDefault()) {
         val state = _ui.value
         val minBytes = parseSizeKb(state.minSizeKbInput)
@@ -195,6 +227,11 @@ class SearchViewModel(
             return
         }
         searchJob?.cancel()
+        accumulatedResults.clear()
+        lastResultsEmitMs = 0L
+        _results.value = emptyList()
+        _progress.value = SearchProgressUi()
+
         val query = SearchQuery(
             rootDir = state.activeRoot,
             nameQuery = state.nameQuery.trim(),
@@ -212,9 +249,7 @@ class SearchViewModel(
                 hasSearched = true,
                 invalidRegex = false,
                 invalidSize = false,
-                scannedCount = 0,
-                currentDirLabel = "",
-                results = emptyList(),
+                resultCount = 0,
                 capped = false,
             )
         }
@@ -222,44 +257,83 @@ class SearchViewModel(
             try {
                 FileSearchRepository.searchStreaming(query, locale).collect { event ->
                     when (event) {
-                        is SearchEvent.Batch -> _ui.update { s ->
-                            s.copy(
-                                results = s.results + event.items,
+                        is SearchEvent.Batch -> {
+                            accumulatedResults.addAll(event.items)
+                            val count = accumulatedResults.size
+                            val now = SystemClock.elapsedRealtime()
+                            if (count <= INITIAL_FAST_EMIT_COUNT ||
+                                now - lastResultsEmitMs >= RESULTS_EMIT_INTERVAL_MS
+                            ) {
+                                lastResultsEmitMs = now
+                                _results.value = accumulatedResults.toList()
+                            }
+                            _progress.value = SearchProgressUi(
+                                scannedCount = event.scannedCount,
+                                currentDirLabel = event.currentDir,
+                            )
+                            _ui.update { it.copy(resultCount = count) }
+                        }
+                        is SearchEvent.Progress -> {
+                            _progress.value = SearchProgressUi(
                                 scannedCount = event.scannedCount,
                                 currentDirLabel = event.currentDir,
                             )
                         }
-                        is SearchEvent.Progress -> _ui.update { s ->
-                            s.copy(
+                        is SearchEvent.Completed -> {
+                            _results.value = accumulatedResults.toList()
+                            _progress.value = SearchProgressUi(
                                 scannedCount = event.scannedCount,
-                                currentDirLabel = event.currentDir,
+                                currentDirLabel = "",
                             )
+                            _ui.update {
+                                it.copy(
+                                    searching = false,
+                                    resultCount = accumulatedResults.size,
+                                    capped = event.capped,
+                                )
+                            }
                         }
-                        is SearchEvent.Completed -> _ui.update { s ->
-                            s.copy(
-                                searching = false,
-                                scannedCount = event.scannedCount,
-                                capped = event.capped,
-                            )
-                        }
-                        SearchEvent.InvalidPattern -> _ui.update { s ->
-                            s.copy(
-                                searching = false,
-                                invalidRegex = true,
-                            )
+                        SearchEvent.InvalidPattern -> {
+                            accumulatedResults.clear()
+                            _results.value = emptyList()
+                            _ui.update {
+                                it.copy(
+                                    searching = false,
+                                    resultCount = 0,
+                                    invalidRegex = true,
+                                )
+                            }
                         }
                     }
                 }
             } catch (e: CancellationException) {
-                _ui.update { it.copy(searching = false) }
+                if (accumulatedResults.isNotEmpty()) {
+                    _results.value = accumulatedResults.toList()
+                }
+                _ui.update {
+                    it.copy(
+                        searching = false,
+                        resultCount = accumulatedResults.size,
+                    )
+                }
                 throw e
             }
         }
     }
+
     fun stopSearch() {
         searchJob?.cancel()
-        _ui.update { it.copy(searching = false) }
+        if (accumulatedResults.isNotEmpty()) {
+            _results.value = accumulatedResults.toList()
+        }
+        _ui.update {
+            it.copy(
+                searching = false,
+                resultCount = accumulatedResults.size,
+            )
+        }
     }
+
     private fun parseSizeKb(raw: String): Long? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
@@ -267,10 +341,15 @@ class SearchViewModel(
         if (kb < 0L) return null
         return if (kb > Long.MAX_VALUE / 1024L) null else kb * 1024L
     }
+
     override fun onCleared() {
         searchJob?.cancel()
+        accumulatedResults.clear()
     }
+
     private companion object {
+        const val INITIAL_FAST_EMIT_COUNT = 50
+        const val RESULTS_EMIT_INTERVAL_MS = 200L
         const val KEY_SCOPE_PATH = "search_scope_path"
         const val KEY_USE_INTERNAL = "search_use_internal"
         const val KEY_NAME_QUERY = "search_name_query"
