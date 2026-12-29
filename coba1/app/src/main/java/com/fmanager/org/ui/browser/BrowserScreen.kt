@@ -687,6 +687,7 @@ fun BrowserScreen(
         DialogType.NONE -> Unit
     }
 }
+}
 
 @Composable
 private fun BrowserDrawerContent(
