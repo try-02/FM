@@ -1,4 +1,5 @@
 package com.fmanager.org.ui.browser
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -129,7 +130,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp")
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowserScreen(
@@ -545,9 +548,11 @@ fun BrowserScreen(
             onConfirm = vm::createFolder,
             onDismiss = { vm.setDialog(DialogType.NONE) },
         )
+        DialogType.NEW_FILE -> Unit
         DialogType.NONE -> Unit
     }
 }
+
 @Composable
 private fun volumeDisplayLabel(volume: StorageVolumeInfo?): String = when {
     volume == null || volume.kind == StorageKind.INTERNAL -> stringResource(R.string.storage_internal)
@@ -555,11 +560,13 @@ private fun volumeDisplayLabel(volume: StorageVolumeInfo?): String = when {
     volume.kind == StorageKind.USB -> stringResource(R.string.storage_usb)
     else -> stringResource(R.string.storage_sd_card)
 }
+
 private fun volumeIcon(kind: StorageKind): ImageVector = when (kind) {
     StorageKind.INTERNAL -> Icons.Filled.Home
     StorageKind.SD_CARD -> Icons.Filled.SdStorage
     StorageKind.USB -> Icons.Filled.Usb
 }
+
 @Composable
 private fun OperationBarSlot(vm: BrowserViewModel, contentInsets: WindowInsets) {
     val op by vm.op.collectAsStateWithLifecycle()
@@ -567,6 +574,7 @@ private fun OperationBarSlot(vm: BrowserViewModel, contentInsets: WindowInsets) 
         OperationBar(progress, onCancel = vm::cancelOperation, contentInsets = contentInsets)
     }
 }
+
 @Composable
 private fun SectionLabel(text: String) {
     Text(
@@ -576,6 +584,7 @@ private fun SectionLabel(text: String) {
         modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 4.dp),
     )
 }
+
 @Composable
 private fun Breadcrumb(
     current: File,
@@ -638,6 +647,7 @@ private fun Breadcrumb(
         }
     }
 }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileRow(
@@ -689,6 +699,7 @@ private fun FileRow(
         Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
 @Composable
 private fun SelectMark(selected: Boolean) {
     Box(
@@ -712,6 +723,7 @@ private fun SelectMark(selected: Boolean) {
         }
     }
 }
+
 @Composable
 private fun OperationBar(op: OpProgress, onCancel: () -> Unit, contentInsets: WindowInsets) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 2.dp) {
@@ -736,6 +748,7 @@ private fun OperationBar(op: OpProgress, onCancel: () -> Unit, contentInsets: Wi
         }
     }
 }
+
 @Composable
 private fun ClipboardBar(
     count: Int,
@@ -766,6 +779,7 @@ private fun ClipboardBar(
         }
     }
 }
+
 @Composable
 private fun SelectionBar(
     count: Int,
@@ -863,6 +877,7 @@ private fun SelectionBar(
         }
     }
 }
+
 @Composable
 private fun ActionButton(
     icon: ImageVector,
@@ -883,6 +898,7 @@ private fun ActionButton(
         }
     }
 }
+
 @Composable
 private fun DeleteDialog(
     count: Int,
@@ -928,6 +944,7 @@ private fun DeleteDialog(
         },
     )
 }
+
 @Composable
 private fun InputDialog(
     title: String,
@@ -955,24 +972,28 @@ private fun InputDialog(
         },
     )
 }
+
 @Composable
 private fun CenteredLoading() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator()
     }
 }
+
 @Composable
 private fun CenteredMessage(text: String) {
     Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
+
 private fun iconFor(item: FileItem): ImageVector = when {
     item.isDir -> Icons.Filled.Folder
     ArchiveFormat.detect(item.name, allowApk = false) != null -> Icons.Filled.FolderZip
     item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTENSIONS -> Icons.Filled.Image
     else -> Icons.AutoMirrored.Filled.InsertDriveFile
 }
+
 private suspend fun openWithSystem(context: Context, file: File) {
     try {
         val appContext = context.applicationContext
