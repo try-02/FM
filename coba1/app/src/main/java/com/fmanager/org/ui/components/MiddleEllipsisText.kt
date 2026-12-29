@@ -1,4 +1,23 @@
+package com.fmanager.org.ui.components
+
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -23,8 +42,9 @@ fun MiddleEllipsisText(
         )
     }
     val minHeight = remember(measurer, fixedStyle, minLines, density) {
-        if (minLines <= 1) 0.dp
-        else {
+        if (minLines <= 1) {
+            0.dp
+        } else {
             val sample = List(minLines) { "Ag" }.joinToString("\n")
             val heightPx = measurer.measure(
                 text = sample,
