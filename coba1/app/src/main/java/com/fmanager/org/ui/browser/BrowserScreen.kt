@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -335,12 +336,22 @@ fun BrowserScreen(
     ) {
         val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
         val showFloatingFab = !opActive && !selecting && ui.clipboard == null && resumeSummary == null
+        val navBottom = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+            .asPaddingValues().calculateBottomPadding()
+        val bottomContentPadding = if (showFloatingFab) navBottom + 72.dp else 16.dp
         Scaffold(
             modifier = if (selecting) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0),
             floatingActionButton = {
                 if (showFloatingFab) {
-                    CreateNewFab(onClick = { activeSheet = BrowserSheetType.CREATE_NEW })
+                    CreateNewFab(
+                        onClick = { activeSheet = BrowserSheetType.CREATE_NEW },
+                        modifier = Modifier.windowInsetsPadding(
+                            WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                        ),
+                    )
                 }
             },
             topBar = {
@@ -1074,9 +1085,9 @@ private fun FileGridCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 14.dp),
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
                     imageVector = icon,
@@ -1114,6 +1125,7 @@ private fun FileGridCard(
 private fun CreateNewFab(onClick: () -> Unit) {
     SmallFloatingActionButton(
         onClick = onClick,
+        modifier = modifier,
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
         // opsional: tetap flat sesuai desain app-mu; hapus blok ini utk elevation default
