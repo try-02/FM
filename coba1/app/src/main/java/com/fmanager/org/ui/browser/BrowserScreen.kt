@@ -124,6 +124,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -153,6 +154,7 @@ import com.fmanager.org.ui.components.AppIcons
 import com.fmanager.org.ui.components.AppListSkeleton
 import com.fmanager.org.ui.components.AppSectionLabel
 import com.fmanager.org.ui.components.AppSelectMark
+import com.fmanager.org.ui.components.MiddleEllipsisText
 import com.fmanager.org.ui.editor.ResumeEditorSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1051,6 +1053,10 @@ private fun FileGridCard(
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
 
+    val titleHeight = with(LocalDensity.current) {
+        (MaterialTheme.typography.bodySmall.lineHeight * 2).toDp()
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1086,13 +1092,15 @@ private fun FileGridCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(32.dp),
                 )
-                Text(
+                MiddleEllipsisText(
                     text = title,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth(),
+                        .height(titleHeight),
                 )
                 if (subtitle.isNotEmpty()) {
                     Text(
