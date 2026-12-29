@@ -97,7 +97,7 @@ internal class SoraEditorHolder(
     private var onContentMutated: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
     private var onUndoRedoChanged: ((canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
     private var onFontSizeChanged: ((Float) -> Unit)? = null
-    private var onFlushBuffer: ((tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
+    private var onFlushBuffer: ((tabId: String, text: String, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit)? = null
 
     init {
         editor.layoutParams = ViewGroup.LayoutParams(
@@ -141,7 +141,7 @@ internal class SoraEditorHolder(
         onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
         onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
         onFontSizeChanged: (Float) -> Unit,
-        onFlushBuffer: (tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
+        onFlushBuffer: (tabId: String, text: String, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
     ) {
         this.onContentMutated = onContentMutated
         this.onUndoRedoChanged = onUndoRedoChanged
@@ -154,6 +154,7 @@ internal class SoraEditorHolder(
         loadToken: String,
         text: String,
         initialLine: Int,
+        initialColumn: Int,
     ) {
         if (released) return
         if (lastLoadToken == loadToken && currentTabId == tabId) return
@@ -172,13 +173,15 @@ internal class SoraEditorHolder(
         }
         appliedWordWrap = null
         appliedReadOnly = null
-        if (initialLine > 0) {
+        if (initialLine > 0 || initialColumn > 0) {
             editor.post {
                 if (released || currentTabId != tabId) return@post
-                val count = editor.lineCount
+                val content = editor.text
+                val count = content.lineCount
                 if (count > 0) {
                     val safeLine = initialLine.coerceIn(0, count - 1)
-                    editor.setSelection(safeLine, 0)
+                    val safeCol = initialColumn.coerceIn(0, content.getColumnCount(safeLine))
+                    editor.setSelection(safeLine, safeCol)
                     editor.ensureSelectionVisible()
                 }
             }
@@ -327,8 +330,10 @@ internal class SoraEditorHolder(
         if (released) return
         val tabId = currentTabId ?: return
         val text = editor.text.toString()
-        val line = editor.firstVisibleLine.coerceAtLeast(0)
-        onFlushBuffer?.invoke(tabId, text, line, editor.canUndo(), editor.canRedo())
+        val cursor = editor.cursor
+        val line = cursor.leftLine.coerceAtLeast(0)
+        val column = cursor.leftColumn.coerceAtLeast(0)
+        onFlushBuffer?.invoke(tabId, text, line, column, editor.canUndo(), editor.canRedo())
     }
 
     fun release() {
@@ -404,6 +409,7 @@ fun SoraEditorView(
     loadToken: String,
     text: String,
     initialLine: Int,
+    initialColumn: Int,
     wordWrap: Boolean,
     readOnly: Boolean,
     syntaxHighlighting: Boolean,
@@ -413,7 +419,7 @@ fun SoraEditorView(
     onContentMutated: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     onUndoRedoChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     onFontSizeChanged: (Float) -> Unit,
-    onFlushBuffer: (tabId: String, text: String, line: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
+    onFlushBuffer: (tabId: String, text: String, line: Int, column: Int, canUndo: Boolean, canRedo: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val appContext = LocalContext.current.applicationContext
@@ -452,8 +458,8 @@ fun SoraEditorView(
                 onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) },
                 onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) },
                 onFontSizeChanged = { sp -> latestOnFontSize.value(sp) },
-                onFlushBuffer = { id, content, line, canUndo, canRedo ->
-                    latestOnFlush.value(id, content, line, canUndo, canRedo)
+                onFlushBuffer = { id, content, line, column, canUndo, canRedo ->
+                    latestOnFlush.value(id, content, line, column, canUndo, canRedo)
                 },
             )
             editor.tag = holder
@@ -466,8 +472,8 @@ fun SoraEditorView(
                 onContentMutated = { canUndo, canRedo -> latestOnMutated.value(canUndo, canRedo) },
                 onUndoRedoChanged = { canUndo, canRedo -> latestOnUndoRedo.value(canUndo, canRedo) },
                 onFontSizeChanged = { sp -> latestOnFontSize.value(sp) },
-                onFlushBuffer = { id, content, line, canUndo, canRedo ->
-                    latestOnFlush.value(id, content, line, canUndo, canRedo)
+                onFlushBuffer = { id, content, line, column, canUndo, canRedo ->
+                    latestOnFlush.value(id, content, line, column, canUndo, canRedo)
                 },
             )
             controller.holder = holder
@@ -476,6 +482,7 @@ fun SoraEditorView(
                 loadToken = loadToken,
                 text = text,
                 initialLine = initialLine,
+                initialColumn = initialColumn,
             )
             holder.applyAppearanceAndLanguage(
                 palette = palette,

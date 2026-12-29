@@ -1,4 +1,5 @@
 package com.fmanager.org.ui.editor
+
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,11 +29,20 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+
 data class EditorSnack(
     val textRes: Int,
     val count: Int = 0,
     val isPlural: Boolean = false,
 )
+
+data class ResumeEditorSummary(
+    val fileName: String,
+    val cursorLine: Int,
+    val isDirty: Boolean,
+    val snippetLines: List<Pair<Int, String>>,
+)
+
 sealed interface EditorPrompt {
     data class BinaryFileConfirm(val file: File, val sizeBytes: Long) : EditorPrompt
     data class CloseTabConfirm(val tabId: String, val fileName: String) : EditorPrompt
@@ -60,6 +70,7 @@ sealed interface EditorPrompt {
         val hasDirtyApk: Boolean = false,
     ) : EditorPrompt
 }
+
 data class EditorTab(
     val id: String,
     val path: String,
@@ -80,11 +91,13 @@ data class EditorTab(
     val syntaxHighlighting: Boolean = false,
     val fontSizeSp: Float = SessionStore.DEFAULT_FONT_SP,
     val cursorLine: Int = 0,
+    val cursorColumn: Int = 0,
     val lineEnding: LineEnding = LineEnding.LF,
     val bufferVersion: Int = 0,
     val draftId: String? = null,
     val archiveOrigin: ArchiveEditOrigin? = null,
 )
+
 data class SearchUiState(
     val open: Boolean = false,
     val showReplace: Boolean = false,
@@ -110,6 +123,7 @@ data class SearchUiState(
             searchedCaseSensitive == caseSensitive &&
             searchedUseRegex == useRegex
 }
+
 data class EditorUi(
     val tabs: List<EditorTab> = emptyList(),
     val activeTabIndex: Int = 0,
@@ -124,6 +138,7 @@ data class EditorUi(
 ) {
     val activeTab: EditorTab? get() = tabs.getOrNull(activeTabIndex)
 }
+
 private class RestoredTabEntry(
     val snap: EditorTabSnapshot,
     val file: File,
@@ -131,13 +146,104 @@ private class RestoredTabEntry(
     val paged: Boolean,
     val draftText: String?,
 )
+
+/**
+ * Mengambil hingga 2 baris di sekitar [cursorLine] (0-based) tanpa split('\n')
+ * agar hemat memori untuk file teks besar. Nomor baris hasil adalah 1-based.
+ */
+internal fun buildResumeSnippet(
+    text: String,
+    cursorLine: Int,
+    maxLineChars: Int = 120,
+): List<Pair<Int, String>> {
+    if (text.isEmpty()) return listOf(1 to "")
+    val targetStart = (cursorLine - 1).coerceAtLeast(0)
+    val targetEnd = targetStart + 1
+
+    var hit0Line = -1
+    var hit0Start = 0
+    var hit0End = 0
+    var hit1Line = -1
+    var hit1Start = 0
+    var hit1End = 0
+
+    var prevLine = -1
+    var prevStart = 0
+    var prevEnd = 0
+    var lastLine = -1
+    var lastStart = 0
+    var lastEnd = 0
+
+    var pos = 0
+    var lineIdx = 0
+    val len = text.length
+    while (true) {
+        val nl = text.indexOf('\n', pos)
+        val end = if (nl >= 0) nl else len
+
+        if (lineIdx == targetStart) {
+            hit0Line = lineIdx
+            hit0Start = pos
+            hit0End = end
+        } else if (lineIdx == targetEnd) {
+            hit1Line = lineIdx
+            hit1Start = pos
+            hit1End = end
+            break
+        }
+
+        prevLine = lastLine
+        prevStart = lastStart
+        prevEnd = lastEnd
+        lastLine = lineIdx
+        lastStart = pos
+        lastEnd = end
+
+        if (nl < 0) break
+        pos = nl + 1
+        lineIdx++
+    }
+
+    val result = ArrayList<Pair<Int, String>>(2)
+    if (hit0Line >= 0) {
+        result.add((hit0Line + 1) to sliceLine(text, hit0Start, hit0End, maxLineChars))
+        if (hit1Line >= 0) {
+            result.add((hit1Line + 1) to sliceLine(text, hit1Start, hit1End, maxLineChars))
+        }
+    } else if (lastLine >= 0) {
+        if (prevLine >= 0) {
+            result.add((prevLine + 1) to sliceLine(text, prevStart, prevEnd, maxLineChars))
+        }
+        result.add((lastLine + 1) to sliceLine(text, lastStart, lastEnd, maxLineChars))
+    } else {
+        result.add(1 to "")
+    }
+    return result
+}
+
+private fun sliceLine(text: String, start: Int, end: Int, maxChars: Int): String {
+    val cleanEnd = if (end > start && text[end - 1] == '\r') end - 1 else end
+    val lineLen = cleanEnd - start
+    if (lineLen <= 0) return ""
+    return if (lineLen <= maxChars) {
+        text.substring(start, cleanEnd)
+    } else {
+        text.substring(start, start + maxChars) + "…"
+    }
+}
+
 class EditorViewModel(
     private val sessionStore: SessionStore,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(EditorUi())
     val ui: StateFlow<EditorUi> = _ui.asStateFlow()
+
+    private val _resumeSummary = MutableStateFlow<ResumeEditorSummary?>(null)
+    val resumeSummary: StateFlow<ResumeEditorSummary?> = _resumeSummary.asStateFlow()
+
     private val _snack = Channel<EditorSnack>(capacity = Channel.BUFFERED)
     val snack: Flow<EditorSnack> = _snack.receiveAsFlow()
+
     private val buffers = LinkedHashMap<String, String>(8, 0.75f, true)
     private val lastPersistedDraftText = HashMap<String, String>()
     private val loadJobs = mutableMapOf<String, Job>()
@@ -145,14 +251,62 @@ class EditorViewModel(
     private var saveJob: Job? = null
     private var searchJob: Job? = null
     private var persistJob: Job? = null
+    private var snippetJob: Job? = null
     private var sessionRestored = false
     private var suppressAutoPersist = false
+
     init {
         restoreSavedSession()
     }
+
     fun bufferTextFor(tabId: String): String? = buffers[tabId]
     fun activeArchivePreviewPaths(): Set<String> =
         _ui.value.tabs.filter { it.archiveOrigin != null }.map { it.path }.toSet()
+
+    private fun refreshResumeSummary() {
+        snippetJob?.cancel()
+        val active = _ui.value.activeTab
+        if (active == null) {
+            _resumeSummary.value = null
+            return
+        }
+        val tabId = active.id
+        val fileName = active.name
+        val cursorLine = active.cursorLine
+        val isDirty = active.isDirty
+        val sourceText = if (active.isPagedMode) {
+            active.pagedContent
+        } else {
+            buffers[tabId]
+        }
+        val prev = _resumeSummary.value
+        _resumeSummary.value = ResumeEditorSummary(
+            fileName = fileName,
+            cursorLine = cursorLine,
+            isDirty = isDirty,
+            snippetLines = if (prev?.fileName == fileName && sourceText == null) {
+                prev.snippetLines
+            } else {
+                emptyList()
+            },
+        )
+        if (sourceText == null) return
+        snippetJob = viewModelScope.launch {
+            val lines = withContext(Dispatchers.Default) {
+                buildResumeSnippet(sourceText, cursorLine)
+            }
+            if (_ui.value.activeTab?.id == tabId) {
+                val cur = _resumeSummary.value
+                _resumeSummary.value = ResumeEditorSummary(
+                    fileName = cur?.fileName ?: fileName,
+                    cursorLine = cur?.cursorLine ?: cursorLine,
+                    isDirty = cur?.isDirty ?: isDirty,
+                    snippetLines = lines,
+                )
+            }
+        }
+    }
+
     private fun restoreSavedSession() {
         viewModelScope.launch {
             _ui.update { it.copy(restoringSession = true) }
@@ -237,6 +391,7 @@ class EditorViewModel(
                             SessionStore.MAX_FONT_SP,
                         ),
                         cursorLine = snap.cursorLine.coerceAtLeast(0),
+                        cursorColumn = snap.cursorColumn.coerceAtLeast(0),
                         lineEnding = entry.probe.preferredLineEnding,
                         bufferVersion = if (hasDraft) 1 else 0,
                         draftId = if (hasDraft) snap.draftId else null,
@@ -261,6 +416,7 @@ class EditorViewModel(
                         lastPersistedDraftText.remove(tab.id)
                     }
                 }
+                refreshResumeSummary()
                 if (restoredEntries.size != session.tabs.size) {
                     schedulePersistSession(immediate = false)
                 }
@@ -272,6 +428,7 @@ class EditorViewModel(
             }
         }
     }
+
     fun ensureActiveTabLoaded() {
         val active = _ui.value.activeTab ?: return
         if (active.loading || active.errorRes != null) return
@@ -288,9 +445,11 @@ class EditorViewModel(
             loadFullIntoTab(active.id, File(active.path), isBinary = active.isBinary)
         }
     }
+
     fun persistSessionImmediately() {
         schedulePersistSession(immediate = true)
     }
+
     fun openFile(
         file: File,
         archiveOrigin: ArchiveEditOrigin? = null,
@@ -349,6 +508,7 @@ class EditorViewModel(
             }
         }
     }
+
     fun openBinaryReadOnly(
         file: File,
         forcePaged: Boolean,
@@ -386,6 +546,7 @@ class EditorViewModel(
             }
         }
     }
+
     fun forceLoadFullActiveTab() {
         val active = _ui.value.activeTab ?: return
         if (!active.isPagedMode || active.loading) return
@@ -422,6 +583,7 @@ class EditorViewModel(
         loadFullIntoTab(active.id, File(active.path), isBinary = active.isBinary)
         schedulePersistSession(immediate = false)
     }
+
     private fun addAndLoadTab(
         file: File,
         isBinary: Boolean,
@@ -462,6 +624,7 @@ class EditorViewModel(
                 search = invalidateSearchResults(s.search),
             )
         }
+        refreshResumeSummary()
         schedulePersistSession(immediate = false)
         if (paged) {
             loadPagedIntoTab(id, file, pageIndex = 0, sanitizeBinary = isBinary)
@@ -469,6 +632,7 @@ class EditorViewModel(
             loadFullIntoTab(id, file, isBinary = isBinary)
         }
     }
+
     private fun loadFullIntoTab(tabId: String, file: File, isBinary: Boolean) {
         loadJobs[tabId]?.cancel()
         _ui.update { s ->
@@ -510,6 +674,9 @@ class EditorViewModel(
                         search = if (s.activeTab?.id == tabId) invalidateSearchResults(s.search) else s.search,
                     )
                 }
+                if (_ui.value.activeTab?.id == tabId) {
+                    refreshResumeSummary()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
@@ -535,10 +702,12 @@ class EditorViewModel(
             }
         }
     }
+
     fun loadPagedPage(tabId: String, pageIndex: Int) {
         val tab = _ui.value.tabs.firstOrNull { it.id == tabId } ?: return
         loadPagedIntoTab(tabId, File(tab.path), pageIndex = pageIndex, sanitizeBinary = tab.isBinary)
     }
+
     private fun loadPagedIntoTab(
         tabId: String,
         file: File,
@@ -582,6 +751,9 @@ class EditorViewModel(
                         search = if (s.activeTab?.id == tabId) invalidateSearchResults(s.search) else s.search,
                     )
                 }
+                if (_ui.value.activeTab?.id == tabId) {
+                    refreshResumeSummary()
+                }
                 schedulePersistSession(immediate = false)
             } catch (e: CancellationException) {
                 throw e
@@ -608,6 +780,7 @@ class EditorViewModel(
             }
         }
     }
+
     fun selectTab(index: Int) {
         val current = _ui.value
         if (index !in current.tabs.indices) return
@@ -621,6 +794,7 @@ class EditorViewModel(
                 search = invalidateSearchResults(it.search),
             )
         }
+        refreshResumeSummary()
         schedulePersistSession(immediate = false)
         if (target.isPagedMode) {
             if (!target.pagedLoaded && !target.loading) {
@@ -635,6 +809,7 @@ class EditorViewModel(
             loadFullIntoTab(target.id, File(target.path), isBinary = target.isBinary)
         }
     }
+
     fun requestCloseTab(tabId: String) {
         val tab = _ui.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (tab.isDirty) {
@@ -643,6 +818,7 @@ class EditorViewModel(
             removeTab(tabId)
         }
     }
+
     fun confirmCloseTabSave(tabId: String) {
         if (saveJob?.isActive == true) {
             _snack.trySend(EditorSnack(R.string.snack_busy))
@@ -686,10 +862,12 @@ class EditorViewModel(
             }
         }
     }
+
     fun confirmCloseTabDiscard(tabId: String) {
         dismissPrompt()
         removeTab(tabId)
     }
+
     private fun removeTab(tabId: String) {
         loadJobs.remove(tabId)?.cancel()
         buffers.remove(tabId)
@@ -718,6 +896,7 @@ class EditorViewModel(
                 },
             )
         }
+        refreshResumeSummary()
         schedulePersistSession(immediate = false)
         val active = _ui.value.activeTab
         if (active != null && !active.loading) {
@@ -735,10 +914,12 @@ class EditorViewModel(
             }
         }
     }
+
     fun syncActiveBuffer(
         tabId: String,
         text: String,
         cursorLine: Int,
+        cursorColumn: Int,
         isDirty: Boolean,
         canUndo: Boolean,
         canRedo: Boolean,
@@ -761,6 +942,7 @@ class EditorViewModel(
                         }
                         tab.copy(
                             cursorLine = cursorLine.coerceAtLeast(0),
+                            cursorColumn = cursorColumn.coerceAtLeast(0),
                             isDirty = nextDirty,
                             draftId = nextDraftId,
                         )
@@ -777,19 +959,25 @@ class EditorViewModel(
                 },
             )
         }
+        if (_ui.value.activeTab?.id == tabId) {
+            refreshResumeSummary()
+        }
         schedulePersistSession(immediate = false)
     }
+
     fun updateDirtyAndUndoState(
         tabId: String,
         isDirty: Boolean,
         canUndo: Boolean,
         canRedo: Boolean,
     ) {
+        var dirtyFlipped = false
         _ui.update { s ->
             val isActive = s.activeTab?.id == tabId
             s.copy(
                 tabs = s.tabs.map { tab ->
                     if (tab.id == tabId && !tab.isDirty && isDirty) {
+                        dirtyFlipped = true
                         val nextDraftId = if (tab.archiveOrigin == null && !tab.isPagedMode) {
                             tab.draftId ?: UUID.randomUUID().toString()
                         } else {
@@ -809,13 +997,18 @@ class EditorViewModel(
                 },
             )
         }
+        if (dirtyFlipped && _ui.value.activeTab?.id == tabId) {
+            _resumeSummary.update { it?.copy(isDirty = true) }
+        }
     }
+
     fun updateUndoRedoState(tabId: String, canUndo: Boolean, canRedo: Boolean) {
         _ui.update { s ->
             if (s.activeTab?.id != tabId) s
             else s.copy(canUndo = canUndo, canRedo = canRedo)
         }
     }
+
     fun updateFontSize(tabId: String, fontSizeSp: Float) {
         val clamped = fontSizeSp.coerceIn(SessionStore.MIN_FONT_SP, SessionStore.MAX_FONT_SP)
         _ui.update { s ->
@@ -827,14 +1020,17 @@ class EditorViewModel(
         }
         schedulePersistSession(immediate = false)
     }
+
     fun zoomPagedText(tabId: String, deltaSp: Float) {
         val tab = _ui.value.tabs.firstOrNull { it.id == tabId } ?: return
         updateFontSize(tabId, tab.fontSizeSp + deltaSp)
     }
+
     fun resetZoomActiveTab() {
         val active = _ui.value.activeTab ?: return
         updateFontSize(active.id, SessionStore.DEFAULT_FONT_SP)
     }
+
     fun toggleWordWrapActiveTab() {
         val active = _ui.value.activeTab ?: return
         _ui.update { s ->
@@ -846,6 +1042,7 @@ class EditorViewModel(
         }
         schedulePersistSession(immediate = false)
     }
+
     fun toggleReadOnlyActiveTab() {
         val active = _ui.value.activeTab ?: return
         if (active.isPagedMode) return
@@ -862,6 +1059,7 @@ class EditorViewModel(
         }
         schedulePersistSession(immediate = false)
     }
+
     fun toggleSyntaxHighlightingActiveTab() {
         val active = _ui.value.activeTab ?: return
         if (active.isPagedMode || active.isBinary) return
@@ -878,8 +1076,10 @@ class EditorViewModel(
             )
         }
     }
+
     fun toggleImmersive() = _ui.update { it.copy(immersive = !it.immersive) }
     fun exitImmersive() = _ui.update { it.copy(immersive = false) }
+
     fun toggleSearch() {
         if (_ui.value.search.open) {
             closeSearch()
@@ -887,6 +1087,7 @@ class EditorViewModel(
             openSearch()
         }
     }
+
     fun openSearch() {
         _ui.update {
             it.copy(
@@ -895,6 +1096,7 @@ class EditorViewModel(
             )
         }
     }
+
     fun closeSearch() {
         searchJob?.cancel()
         _ui.update {
@@ -903,9 +1105,11 @@ class EditorViewModel(
             )
         }
     }
+
     fun toggleReplaceBar() {
         _ui.update { it.copy(search = it.search.copy(showReplace = !it.search.showReplace)) }
     }
+
     fun updateSearchQuery(query: String) {
         searchJob?.cancel()
         _ui.update {
@@ -914,9 +1118,11 @@ class EditorViewModel(
             )
         }
     }
+
     fun updateReplacement(replacement: String) {
         _ui.update { it.copy(search = it.search.copy(replacement = replacement)) }
     }
+
     fun toggleCaseSensitive() {
         searchJob?.cancel()
         _ui.update {
@@ -925,6 +1131,7 @@ class EditorViewModel(
             )
         }
     }
+
     fun toggleRegex() {
         searchJob?.cancel()
         _ui.update {
@@ -933,6 +1140,7 @@ class EditorViewModel(
             )
         }
     }
+
     fun findNext() {
         val search = _ui.value.search
         if (search.query.isEmpty()) return
@@ -951,6 +1159,7 @@ class EditorViewModel(
             )
         }
     }
+
     fun findPrev() {
         val search = _ui.value.search
         if (search.query.isEmpty()) return
@@ -973,6 +1182,7 @@ class EditorViewModel(
             )
         }
     }
+
     fun replaceCurrentMatch(onApply: (start: Int, end: Int, replacement: String) -> Boolean) {
         val tab = _ui.value.activeTab ?: return
         if (tab.readOnly || tab.isPagedMode) return
@@ -995,6 +1205,7 @@ class EditorViewModel(
             runSearchAndJump(startAtLast = false, keepIndex = search.activeMatchIndex)
         }
     }
+
     fun replaceAllMatches(onApplyFullText: (expectedText: String, newText: String) -> Boolean) {
         val tab = _ui.value.activeTab ?: return
         if (tab.readOnly || tab.isPagedMode) return
@@ -1054,6 +1265,7 @@ class EditorViewModel(
             }
         }
     }
+
     private fun runSearchAndJump(startAtLast: Boolean, keepIndex: Int? = null) {
         searchJob?.cancel()
         val tab = _ui.value.activeTab ?: return
@@ -1112,6 +1324,7 @@ class EditorViewModel(
             }
         }
     }
+
     private fun invalidateSearchResults(s: SearchUiState): SearchUiState = s.copy(
         searching = false,
         hasSearched = false,
@@ -1120,7 +1333,9 @@ class EditorViewModel(
         matches = emptyList(),
         activeMatchIndex = 0,
     )
+
     fun dismissPrompt() = _ui.update { it.copy(prompt = null) }
+
     fun saveActiveTab() {
         val active = _ui.value.activeTab ?: return
         if (active.readOnly || active.isPagedMode || !active.isDirty) return
@@ -1164,6 +1379,7 @@ class EditorViewModel(
                             },
                         )
                     }
+                    refreshResumeSummary()
                     schedulePersistSession(immediate = false)
                     _snack.trySend(EditorSnack(R.string.editor_saved))
                 }
@@ -1179,6 +1395,7 @@ class EditorViewModel(
             }
         }
     }
+
     fun confirmArchiveTempOnly(tabId: String, closeAfter: Boolean) {
         dismissPrompt()
         lastPersistedDraftText.remove(tabId)
@@ -1190,8 +1407,14 @@ class EditorViewModel(
             )
         }
         _snack.trySend(EditorSnack(R.string.archive_temp_only_saved))
-        if (closeAfter) removeTab(tabId) else schedulePersistSession(immediate = false)
+        if (closeAfter) {
+            removeTab(tabId)
+        } else {
+            refreshResumeSummary()
+            schedulePersistSession(immediate = false)
+        }
     }
+
     fun markArchiveUpdateStarted() {
         _ui.update {
             it.copy(
@@ -1201,6 +1424,7 @@ class EditorViewModel(
             )
         }
     }
+
     fun markArchiveUpdateSuccess(tabId: String, closeAfter: Boolean) {
         lastPersistedDraftText.remove(tabId)
         _ui.update { s ->
@@ -1213,8 +1437,14 @@ class EditorViewModel(
             )
         }
         _snack.trySend(EditorSnack(R.string.archive_updated))
-        if (closeAfter) removeTab(tabId) else schedulePersistSession(immediate = false)
+        if (closeAfter) {
+            removeTab(tabId)
+        } else {
+            refreshResumeSummary()
+            schedulePersistSession(immediate = false)
+        }
     }
+
     fun markArchiveUpdatePasswordRequired(
         tabId: String,
         entryName: String,
@@ -1242,14 +1472,17 @@ class EditorViewModel(
             )
         }
     }
+
     fun markArchiveUpdateBusy() {
         _ui.update { it.copy(saving = false, savingStatusRes = null) }
         _snack.trySend(EditorSnack(R.string.snack_busy))
     }
+
     fun markArchiveUpdateFailed() {
         _ui.update { it.copy(saving = false, savingStatusRes = null, prompt = null) }
         _snack.trySend(EditorSnack(R.string.archive_update_failed))
     }
+
     fun requestExitApp(onExitApproved: () -> Unit) {
         val tabs = _ui.value.tabs
         if (tabs.isEmpty()) {
@@ -1271,6 +1504,7 @@ class EditorViewModel(
             )
         }
     }
+
     fun confirmExitSaveAndClose(
         onUpdateArchive: suspend (ArchiveEditOrigin, File) -> ArchiveUpdateResult = { _, _ ->
             ArchiveUpdateResult.Failed
@@ -1363,6 +1597,7 @@ class EditorViewModel(
                     EditorTabSnapshot(
                         path = tab.path,
                         cursorLine = tab.cursorLine,
+                        cursorColumn = tab.cursorColumn,
                         wordWrap = tab.wordWrap,
                         readOnly = tab.readOnly,
                         fontSizeSp = tab.fontSizeSp,
@@ -1392,6 +1627,7 @@ class EditorViewModel(
             }
         }
     }
+
     fun confirmExitDiscardAndClose(onExitApproved: () -> Unit) {
         if (saveJob?.isActive == true) {
             _snack.trySend(EditorSnack(R.string.snack_busy))
@@ -1415,6 +1651,7 @@ class EditorViewModel(
             onExitApproved()
         }
     }
+
     private fun schedulePersistSession(immediate: Boolean) {
         if (!sessionRestored || suppressAutoPersist) return
         persistJob?.cancel()
@@ -1425,6 +1662,7 @@ class EditorViewModel(
             persistCurrentStateToStore()
         }
     }
+
     private suspend fun persistCurrentStateToStore() {
         val state = _ui.value
         val persistableTabs = state.tabs.filter { it.archiveOrigin == null }
@@ -1447,6 +1685,7 @@ class EditorViewModel(
                 EditorTabSnapshot(
                     path = tab.path,
                     cursorLine = tab.cursorLine,
+                    cursorColumn = tab.cursorColumn,
                     wordWrap = tab.wordWrap,
                     readOnly = tab.readOnly,
                     fontSizeSp = tab.fontSizeSp,
@@ -1476,6 +1715,7 @@ class EditorViewModel(
         } catch (_: IOException) {
         }
     }
+
     private fun evictCleanInactiveBuffers(keepTabId: String) {
         var totalChars = buffers.values.sumOf { it.length.toLong() }
         if (totalChars <= MAX_CACHE_CHARS) return
@@ -1489,20 +1729,24 @@ class EditorViewModel(
             }
         }
     }
+
     private fun normalizePath(file: File): String =
         try {
             file.toPath().toAbsolutePath().normalize().toString()
         } catch (_: Exception) {
             file.absolutePath
         }
+
     override fun onCleared() {
         persistJob?.cancel()
         searchJob?.cancel()
+        snippetJob?.cancel()
         buffers.clear()
         lastPersistedDraftText.clear()
         loadJobs.values.forEach { it.cancel() }
         loadJobs.clear()
     }
+
     private companion object {
         const val MAX_CACHE_CHARS = 12_000_000L
         const val PERSIST_DEBOUNCE_MS = 400L

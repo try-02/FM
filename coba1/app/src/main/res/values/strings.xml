@@ -10,10 +10,12 @@
     <string name="storage_space_free">%1$s free of %2$s</string>
     <string name="storage_inaccessible">Cannot access directly</string>
     <string name="storage_removed_fallback">Storage removed. Switched to Internal storage.</string>
+    <string name="breadcrumb_root_internal">Internal</string>
     <string name="search_title">Search</string>
     <string name="editor_title">Editor</string>
     <string name="trash_title">Trash</string>
     <string name="settings_title">Settings</string>
+    <string name="action_exit">Exit</string>
     <!-- Top bar & actions -->
     <string name="top_menu">Menu</string>
     <string name="top_refresh">Refresh</string>
@@ -23,14 +25,24 @@
         <item quantity="one">%d selected</item>
         <item quantity="other">%d selected</item>
     </plurals>
+    <string name="section_folders">FOLDERS</string>
+    <string name="section_files">FILES</string>
+    <plurals name="folder_item_count">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <string name="folder_item_count_capped">1,000+ items</string>
     <string name="action_copy">Copy</string>
     <string name="action_move">Move</string>
     <string name="action_rename">Rename</string>
     <string name="action_delete">Delete</string>
+    <string name="action_share">Share</string>
     <string name="action_paste">Paste</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_close">Close</string>
+    <string name="action_create_new">Create new</string>
     <string name="action_new_folder">New folder</string>
+    <string name="action_new_file">New text file</string>
     <string name="action_more">More</string>
     <string name="action_edit_as_text">Edit as text</string>
     <string name="action_open_hex">Open in Hex Viewer</string>
@@ -44,6 +56,51 @@
         <item quantity="one">%d item ready to move</item>
         <item quantity="other">%d items ready to move</item>
     </plurals>
+    <!-- Browser View/Filter Sheets & Resume -->
+    <string name="view_sheet_title">View</string>
+    <string name="sort_name">Name (A–Z)</string>
+    <string name="sort_date">Newest first</string>
+    <string name="sort_size">Largest first</string>
+    <string name="sort_type">Type</string>
+    <string name="view_grid">Grid view</string>
+    <string name="view_list">List view</string>
+    <string name="create_new_title">Create new</string>
+    <string name="create_new_desc">In %s</string>
+    <string name="filter_all">All</string>
+    <string name="filter_doc">Documents</string>
+    <string name="filter_data">Data</string>
+    <string name="filter_code">Code</string>
+    <string name="filter_media">Media</string>
+    <string name="filter_archive">Archives</string>
+    <string name="filter_apk">APK</string>
+    <string name="filter_sheet_title">Filters</string>
+    <string name="filter_sheet_desc">Applies to the current folder list immediately.</string>
+    <string name="filter_type">TYPE</string>
+    <string name="filter_category">CATEGORY</string>
+    <string name="filter_size">SIZE</string>
+    <string name="filter_date">LAST MODIFIED</string>
+    <string name="filter_size_small">&lt; 100 KB</string>
+    <string name="filter_size_medium">100 KB–1 MB</string>
+    <string name="filter_size_large">1–10 MB</string>
+    <string name="filter_size_xlarge">&gt; 10 MB</string>
+    <string name="filter_size_invalid">Enter valid min/max KB values</string>
+    <string name="filter_date_today">Today</string>
+    <string name="filter_date_7d">7 days</string>
+    <string name="filter_date_30d">30 days</string>
+    <string name="filter_date_pick">Pick date range</string>
+    <string name="filter_date_clear">Clear date range</string>
+    <plurals name="filter_matches_count">
+        <item quantity="one">%d item matches</item>
+        <item quantity="other">%d items match</item>
+    </plurals>
+    <string name="filter_reset">Reset</string>
+    <string name="filter_done">Done</string>
+    <string name="filter_empty_title">Nothing matches</string>
+    <string name="filter_empty_desc">Loosen or reset filters to see more items.</string>
+    <string name="resume_line">line %d</string>
+    <string name="resume_continue">Continue editing</string>
+    <string name="resume_expand">Expand editor preview</string>
+    <string name="resume_collapse">Collapse editor preview</string>
     <!-- Dialogs -->
     <plurals name="delete_title">
         <item quantity="one">Delete %d item?</item>
@@ -54,10 +111,13 @@
     <string name="delete_forever">Delete permanently</string>
     <string name="rename_title">Rename</string>
     <string name="new_folder_title">New folder</string>
+    <string name="new_file_title">New text file</string>
+    <string name="new_file_hint">notes.txt</string>
     <string name="input_name">Name</string>
     <!-- States -->
     <string name="cd_loading">Loading content</string>
     <string name="folder_empty">This folder is empty</string>
+    <string name="folder_empty_desc">Create a new folder or text file to get started.</string>
     <string name="read_error">Cannot read this folder</string>
     <string name="open_error">No app can open this file</string>
     <string name="perm_title">Allow access to all files</string>

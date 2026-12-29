@@ -10,10 +10,12 @@
     <string name="storage_space_free">%1$s kosong dari %2$s</string>
     <string name="storage_inaccessible">Tidak dapat diakses langsung</string>
     <string name="storage_removed_fallback">Penyimpanan dilepas. Kembali ke Penyimpanan internal.</string>
+    <string name="breadcrumb_root_internal">Internal</string>
     <string name="search_title">Pencarian</string>
     <string name="editor_title">Editor</string>
     <string name="trash_title">Sampah</string>
     <string name="settings_title">Pengaturan</string>
+    <string name="action_exit">Keluar</string>
     <!-- Top bar & actions -->
     <string name="top_menu">Menu</string>
     <string name="top_refresh">Muat ulang</string>
@@ -22,14 +24,23 @@
     <plurals name="selected_count">
         <item quantity="other">%d dipilih</item>
     </plurals>
+    <string name="section_folders">FOLDER</string>
+    <string name="section_files">FILE</string>
+    <plurals name="folder_item_count">
+        <item quantity="other">%d item</item>
+    </plurals>
+    <string name="folder_item_count_capped">1.000+ item</string>
     <string name="action_copy">Salin</string>
     <string name="action_move">Pindah</string>
     <string name="action_rename">Ganti nama</string>
     <string name="action_delete">Hapus</string>
+    <string name="action_share">Bagikan</string>
     <string name="action_paste">Tempel</string>
     <string name="action_cancel">Batal</string>
     <string name="action_close">Tutup</string>
+    <string name="action_create_new">Buat baru</string>
     <string name="action_new_folder">Folder baru</string>
+    <string name="action_new_file">File teks baru</string>
     <string name="action_more">Lainnya</string>
     <string name="action_edit_as_text">Edit sebagai teks</string>
     <string name="action_open_hex">Buka di Hex Viewer</string>
@@ -41,6 +52,50 @@
     <plurals name="clip_move">
         <item quantity="other">%d item siap dipindah</item>
     </plurals>
+    <!-- Browser View/Filter Sheets & Resume -->
+    <string name="view_sheet_title">Tampilan</string>
+    <string name="sort_name">Nama (A–Z)</string>
+    <string name="sort_date">Terbaru</string>
+    <string name="sort_size">Terbesar</string>
+    <string name="sort_type">Jenis</string>
+    <string name="view_grid">Tampilan grid</string>
+    <string name="view_list">Tampilan daftar</string>
+    <string name="create_new_title">Buat baru</string>
+    <string name="create_new_desc">Di %s</string>
+    <string name="filter_all">Semua</string>
+    <string name="filter_doc">Dokumen</string>
+    <string name="filter_data">Data</string>
+    <string name="filter_code">Kode</string>
+    <string name="filter_media">Media</string>
+    <string name="filter_archive">Arsip</string>
+    <string name="filter_apk">APK</string>
+    <string name="filter_sheet_title">Filter</string>
+    <string name="filter_sheet_desc">Langsung diterapkan pada folder saat ini.</string>
+    <string name="filter_type">JENIS</string>
+    <string name="filter_category">KATEGORI</string>
+    <string name="filter_size">UKURAN</string>
+    <string name="filter_date">TERAKHIR DIUBAH</string>
+    <string name="filter_size_small">&lt; 100 KB</string>
+    <string name="filter_size_medium">100 KB–1 MB</string>
+    <string name="filter_size_large">1–10 MB</string>
+    <string name="filter_size_xlarge">&gt; 10 MB</string>
+    <string name="filter_size_invalid">Masukkan nilai min/maks KB yang valid</string>
+    <string name="filter_date_today">Hari ini</string>
+    <string name="filter_date_7d">7 hari</string>
+    <string name="filter_date_30d">30 hari</string>
+    <string name="filter_date_pick">Pilih rentang tanggal</string>
+    <string name="filter_date_clear">Hapus rentang tanggal</string>
+    <plurals name="filter_matches_count">
+        <item quantity="other">%d item cocok</item>
+    </plurals>
+    <string name="filter_reset">Reset</string>
+    <string name="filter_done">Selesai</string>
+    <string name="filter_empty_title">Tidak ada yang cocok</string>
+    <string name="filter_empty_desc">Longgarkan atau reset filter untuk melihat lebih banyak item.</string>
+    <string name="resume_line">baris %d</string>
+    <string name="resume_continue">Lanjutkan mengedit</string>
+    <string name="resume_expand">Buka pratinjau editor</string>
+    <string name="resume_collapse">Tutup pratinjau editor</string>
     <!-- Dialogs -->
     <plurals name="delete_title">
         <item quantity="other">Hapus %d item?</item>
@@ -50,10 +105,13 @@
     <string name="delete_forever">Hapus permanen</string>
     <string name="rename_title">Ganti nama</string>
     <string name="new_folder_title">Folder baru</string>
+    <string name="new_file_title">File teks baru</string>
+    <string name="new_file_hint">catatan.txt</string>
     <string name="input_name">Nama</string>
     <!-- States -->
     <string name="cd_loading">Memuat isi</string>
     <string name="folder_empty">Folder ini kosong</string>
+    <string name="folder_empty_desc">Buat folder atau file teks baru untuk memulai.</string>
     <string name="read_error">Folder tidak bisa dibaca</string>
     <string name="open_error">Tidak ada app untuk membuka file ini</string>
     <string name="perm_title">Izinkan akses ke semua file</string>

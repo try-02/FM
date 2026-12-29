@@ -1,4 +1,5 @@
 package com.fmanager.org.ui.editor
+
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
@@ -101,6 +102,7 @@ import com.fmanager.org.R
 import com.fmanager.org.data.SessionStore
 import com.fmanager.org.util.formatSize
 import kotlin.math.roundToInt
+
 private const val SEARCH_SYMBOL_KEY = "__SEARCH__"
 private val EDITOR_SYMBOLS = listOf(
     "⇥" to "\t",
@@ -123,6 +125,7 @@ private val EDITOR_SYMBOLS = listOf(
     "," to ",",
     "🔍" to SEARCH_SYMBOL_KEY,
 )
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
@@ -138,6 +141,7 @@ fun EditorScreen(
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var menuExpanded by remember { mutableStateOf(false) }
+
     val hideKeyboard: () -> Unit = {
         controller.hideKeyboard()
         focusManager.clearFocus(force = true)
@@ -153,6 +157,7 @@ fun EditorScreen(
         hideKeyboard()
         onBackToBrowser()
     }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
@@ -183,6 +188,7 @@ fun EditorScreen(
     BackHandler(enabled = !ui.immersive && !ui.search.open) {
         exitEditor()
     }
+
     Scaffold(
         topBar = {
             if (!ui.immersive) {
@@ -482,6 +488,7 @@ fun EditorScreen(
                         loadToken = loadToken,
                         text = content,
                         initialLine = activeTab.cursorLine,
+                        initialColumn = activeTab.cursorColumn,
                         wordWrap = activeTab.wordWrap,
                         readOnly = activeTab.readOnly,
                         syntaxHighlighting = activeTab.syntaxHighlighting,
@@ -506,13 +513,14 @@ fun EditorScreen(
                         onFontSizeChanged = { sp ->
                             vm.updateFontSize(activeTab.id, sp)
                         },
-                        onFlushBuffer = { id, text, line, canUndo, canRedo ->
+                        onFlushBuffer = { id, text, line, column, canUndo, canRedo ->
                             val prev = vm.bufferTextFor(id)
                             val changed = prev != null && prev != text
                             vm.syncActiveBuffer(
                                 tabId = id,
                                 text = text,
                                 cursorLine = line,
+                                cursorColumn = column,
                                 isDirty = changed,
                                 canUndo = canUndo,
                                 canRedo = canRedo,
@@ -541,6 +549,7 @@ fun EditorScreen(
         }
     }
 }
+
 @Composable
 private fun SearchReplaceBar(
     search: SearchUiState,
@@ -697,6 +706,7 @@ private fun SearchReplaceBar(
     }
     HorizontalDivider()
 }
+
 @Composable
 private fun EditorTabStrip(
     tabs: List<EditorTab>,
@@ -739,6 +749,7 @@ private fun EditorTabStrip(
         }
     }
 }
+
 @Composable
 private fun SymbolToolbar(onInsert: (String) -> Unit) {
     val bottomInsets = WindowInsets.navigationBars
@@ -784,6 +795,7 @@ private fun SymbolToolbar(onInsert: (String) -> Unit) {
         }
     }
 }
+
 @Composable
 private fun PagedTextViewer(
     tab: EditorTab,
@@ -940,6 +952,7 @@ private fun PagedTextViewer(
         }
     }
 }
+
 @Composable
 private fun EditorEmptyState(onBackToBrowser: () -> Unit) {
     Column(
@@ -967,6 +980,7 @@ private fun EditorEmptyState(onBackToBrowser: () -> Unit) {
         }
     }
 }
+
 @Composable
 private fun EditorErrorState(message: String, onBackToBrowser: () -> Unit) {
     Column(

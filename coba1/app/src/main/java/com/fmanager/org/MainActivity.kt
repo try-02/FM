@@ -1,4 +1,5 @@
 package com.fmanager.org
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -72,8 +73,10 @@ import com.fmanager.org.ui.theme.FileManagerTheme
 import com.fmanager.org.util.formatSize
 import kotlinx.coroutines.launch
 import java.io.File
+
 class MainActivity : ComponentActivity() {
     private val container by lazy { (application as FileManagerApp).container }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -103,7 +106,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
 private enum class Screen { BROWSER, SEARCH, EDITOR, HEX, ARCHIVE, SETTINGS }
+
 @Composable
 private fun AppRoot(container: AppContainer) {
     val prefs = container.prefs
@@ -116,11 +121,13 @@ private fun AppRoot(container: AppContainer) {
     val scope = rememberCoroutineScope()
     var crashDismissed by rememberSaveable { mutableStateOf(false) }
     var pendingCrash by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(crashDismissed) {
         if (!crashDismissed) {
             pendingCrash = Diagnostics.readCrashLog(appContext)
         }
     }
+
     PermissionGate {
         val storageRepo = remember(appContext) { StorageVolumeRepository(appContext) }
         val browserVm: BrowserViewModel = viewModel(
@@ -154,13 +161,18 @@ private fun AppRoot(container: AppContainer) {
                 }
             },
         )
+
         LaunchedEffect(storageRepo, locale) {
             storageRepo.observeVolumes(locale).collect { vols ->
                 browserVm.onVolumesUpdated(vols)
             }
         }
+
         val editorUi by editorVm.ui.collectAsStateWithLifecycle()
+        val resumeSummary by editorVm.resumeSummary.collectAsStateWithLifecycle()
+        val hasDirtyEditorTabs = remember(editorUi.tabs) { editorUi.tabs.any { it.isDirty } }
         val editorSnackbar = remember { SnackbarHostState() }
+
         LaunchedEffect(Unit) {
             editorVm.snack.collect { msg ->
                 val text = if (msg.isPlural) {
@@ -178,15 +190,19 @@ private fun AppRoot(container: AppContainer) {
                 }
             }
         }
+
         BackHandler(enabled = editorUi.saving && screen == Screen.BROWSER) {
         }
         BackHandler(enabled = !editorUi.saving && screen == Screen.BROWSER && editorUi.tabs.isNotEmpty()) {
             editorVm.requestExitApp { activity?.finish() }
         }
+
         when (screen) {
             Screen.BROWSER -> BrowserScreen(
                 vm = browserVm,
                 openEditorTabCount = editorUi.tabs.size,
+                hasDirtyEditorTabs = hasDirtyEditorTabs,
+                resumeSummary = resumeSummary,
                 onOpenSearch = { currentDir ->
                     searchVm.prepareForFolder(currentDir)
                     screen = Screen.SEARCH
@@ -208,6 +224,7 @@ private fun AppRoot(container: AppContainer) {
                     screen = Screen.ARCHIVE
                 },
                 onOpenSettings = { screen = Screen.SETTINGS },
+                onRequestExit = { editorVm.requestExitApp { activity?.finish() } },
             )
             Screen.SEARCH -> SearchScreen(
                 vm = searchVm,
@@ -254,6 +271,7 @@ private fun AppRoot(container: AppContainer) {
                 onBack = { screen = Screen.BROWSER },
             )
         }
+
         val runExitSave: () -> Unit = {
             editorVm.confirmExitSaveAndClose(
                 onUpdateArchive = { origin, tempFile ->
@@ -264,6 +282,7 @@ private fun AppRoot(container: AppContainer) {
                 onExitApproved = { activity?.finish() },
             )
         }
+
         editorUi.prompt?.let { prompt ->
             EditorPromptDialog(
                 prompt = prompt,
@@ -340,6 +359,7 @@ private fun AppRoot(container: AppContainer) {
                 onDismiss = editorVm::dismissPrompt,
             )
         }
+
         editorUi.savingStatusRes?.let { statusRes ->
             AlertDialog(
                 onDismissRequest = {},
@@ -349,6 +369,7 @@ private fun AppRoot(container: AppContainer) {
             )
         }
     }
+
     pendingCrash?.let { trace ->
         LogViewerDialog(
             title = stringResource(R.string.diag_crash_title),
@@ -365,6 +386,7 @@ private fun AppRoot(container: AppContainer) {
         )
     }
 }
+
 @Composable
 private fun EditorPromptDialog(
     prompt: EditorPrompt,
@@ -594,6 +616,7 @@ private fun EditorPromptDialog(
         }
     }
 }
+
 @Composable
 private fun RowDismissButtons(
     cancelLabel: String,
@@ -608,6 +631,7 @@ private fun RowDismissButtons(
         }
     }
 }
+
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
