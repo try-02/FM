@@ -213,10 +213,9 @@ class BrowserViewModel(
         synchronized(countCacheLock) {
             if (countCache.containsKey(path) || pendingCounts.containsKey(path)) return
             if (pendingCounts.size >= MAX_PENDING_COUNTS) {
-                val iter = pendingCounts.entries.iterator()
-                if (iter.hasNext()) {
-                    iter.next()
-                    iter.remove()
+                val eldestKey = pendingCounts.keys.firstOrNull()
+                if (eldestKey != null) {
+                    pendingCounts.remove(eldestKey)
                 }
             }
             pendingCounts[path] = CountRequest(path, showHidden, countEpoch)
