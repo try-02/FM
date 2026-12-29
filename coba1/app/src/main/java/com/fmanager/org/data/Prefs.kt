@@ -29,6 +29,20 @@ class Prefs(context: Context) {
     private val _hidden = MutableStateFlow(sp.getBoolean(K_HIDDEN, false))
     val showHidden: StateFlow<Boolean> = _hidden.asStateFlow()
 
+    private val _sortMode = MutableStateFlow(
+        runCatching {
+            BrowserSort.valueOf(sp.getString(K_BROWSER_SORT, null) ?: BrowserSort.NAME.name)
+        }.getOrDefault(BrowserSort.NAME)
+    )
+    val sortMode: StateFlow<BrowserSort> = _sortMode.asStateFlow()
+
+    private val _viewMode = MutableStateFlow(
+        runCatching {
+            BrowserViewMode.valueOf(sp.getString(K_BROWSER_VIEW_MODE, null) ?: BrowserViewMode.LIST.name)
+        }.getOrDefault(BrowserViewMode.LIST)
+    )
+    val viewMode: StateFlow<BrowserViewMode> = _viewMode.asStateFlow()
+
     private val _hexFontSp = MutableStateFlow(
         sanitizeHexFont(sp.getFloat(K_HEX_FONT_SP, DEFAULT_HEX_FONT_SP))
     )
@@ -61,6 +75,16 @@ class Prefs(context: Context) {
         sp.edit { putBoolean(K_HIDDEN, on) }
     }
 
+    fun setSortMode(sort: BrowserSort) {
+        _sortMode.value = sort
+        sp.edit { putString(K_BROWSER_SORT, sort.name) }
+    }
+
+    fun setViewMode(mode: BrowserViewMode) {
+        _viewMode.value = mode
+        sp.edit { putString(K_BROWSER_VIEW_MODE, mode.name) }
+    }
+
     fun setHexFontSp(spValue: Float) {
         val clean = sanitizeHexFont(spValue)
         _hexFontSp.value = clean
@@ -84,6 +108,8 @@ class Prefs(context: Context) {
         private const val K_DYNAMIC = "dynamic_color"
         private const val K_AMOLED = "amoled"
         private const val K_HIDDEN = "show_hidden"
+        private const val K_BROWSER_SORT = "browser_sort"
+        private const val K_BROWSER_VIEW_MODE = "browser_view_mode"
         private const val K_HEX_FONT_SP = "hex_font_sp"
         private const val K_HEX_BYTES_MODE = "hex_bytes_mode"
     }

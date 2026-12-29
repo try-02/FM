@@ -75,6 +75,7 @@
     <string name="snack_pasted">Selesai</string>
     <string name="snack_renamed">Nama berhasil diganti</string>
     <string name="snack_folder_created">Folder dibuat</string>
+    <string name="snack_file_created">File dibuat</string>
     <string name="snack_canceled">Operasi dibatalkan</string>
     <string name="snack_failed">Operasi gagal</string>
     <string name="snack_self_copy">Folder tidak bisa disalin ke dalam dirinya sendiri</string>

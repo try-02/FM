@@ -6,6 +6,10 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fmanager.org.R
+import com.fmanager.org.data.BrowserCategory
+import com.fmanager.org.data.BrowserFilterState
+import com.fmanager.org.data.BrowserSort
+import com.fmanager.org.data.BrowserViewMode
 import com.fmanager.org.data.FileItem
 import com.fmanager.org.data.FileOps
 import com.fmanager.org.data.FileRepository
@@ -15,6 +19,7 @@ import com.fmanager.org.data.StorageVolumeLogic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,13 +36,13 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.Locale
 
-/** Pesan singkat untuk snackbar. Teks diambil dari resource agar ikut bahasa perangkat. */
 enum class Msg(val textRes: Int, val isPlural: Boolean = false) {
     TRASHED(R.plurals.snack_trashed, isPlural = true),
     DELETED(R.plurals.snack_deleted, isPlural = true),
     PASTED(R.string.snack_pasted),
     RENAMED(R.string.snack_renamed),
     FOLDER_CREATED(R.string.snack_folder_created),
+    FILE_CREATED(R.string.snack_file_created),
     CANCELED(R.string.snack_canceled),
     FAILED(R.string.snack_failed),
     SELF_COPY(R.string.snack_self_copy),
@@ -49,17 +54,17 @@ enum class Msg(val textRes: Int, val isPlural: Boolean = false) {
 }
 
 data class Snack(val msg: Msg, val count: Int = 0, val undo: (() -> Unit)? = null)
-
 data class Clipboard(val files: List<File>, val move: Boolean)
-
 data class OpProgress(@param:StringRes val title: Int, val done: Long, val total: Long)
-
-enum class DialogType { NONE, DELETE, RENAME, NEW_FOLDER }
+enum class DialogType { NONE, DELETE, RENAME, NEW_FOLDER, NEW_FILE }
 
 data class BrowserUi(
     val current: File = FileRepository.storageRoot,
     val volumes: List<StorageVolumeInfo> = emptyList(),
+    val folders: List<FileItem> = emptyList(),
+    val files: List<FileItem> = emptyList(),
     val items: List<FileItem> = emptyList(),
+    val filter: BrowserFilterState = BrowserFilterState(),
     val loading: Boolean = false,
     val readError: Boolean = false,
     val selected: Set<String> = emptySet(),
@@ -68,59 +73,84 @@ data class BrowserUi(
     val dialogTarget: File? = null,
 )
 
+private class CountRequest(
+    val path: String,
+    val showHidden: Boolean,
+    val epoch: Int,
+)
+
 class BrowserViewModel(
     private val prefs: Prefs,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
-
     private val initialDir: File = savedStateHandle.get<String>(KEY_CURRENT_PATH)
         ?.takeIf { it.isNotEmpty() }
         ?.let { File(it) }
         ?: FileRepository.storageRoot
 
+    val sortMode: StateFlow<BrowserSort> = prefs.sortMode
+    val viewMode: StateFlow<BrowserViewMode> = prefs.viewMode
+
     private val _ui = MutableStateFlow(BrowserUi(current = initialDir))
     val ui: StateFlow<BrowserUi> = _ui.asStateFlow()
 
-    // Dipisah dari BrowserUi agar pembaruan progres tidak merekomposisi seluruh BrowserScreen.
+    private val _folderCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val folderCounts: StateFlow<Map<String, Int>> = _folderCounts.asStateFlow()
+
     private val _op = MutableStateFlow<OpProgress?>(null)
     val op: StateFlow<OpProgress?> = _op.asStateFlow()
 
     private val _opActive = MutableStateFlow(false)
     val opActive: StateFlow<Boolean> = _opActive.asStateFlow()
 
-    // Channel menyimpan pesan jika BrowserScreen sementara tidak aktif (mis. sedang di Settings).
     private val _snack = Channel<Snack>(capacity = Channel.BUFFERED)
     val snack: Flow<Snack> = _snack.receiveAsFlow()
 
+    private var rawItems: List<FileItem> = emptyList()
     private var loadJob: Job? = null
+    private var filterJob: Job? = null
     private var opJob: Job? = null
     private var lastLocale: Locale = Locale.getDefault()
+    private var initializedHidden: Boolean = false
+
+    private val countCacheLock = Any()
+    private var countEpoch: Int = 0
+    private val countCache = object : LinkedHashMap<String, Int>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean =
+            size > MAX_FOLDER_COUNT_CACHE
+    }
+    private val pendingCounts = LinkedHashMap<String, CountRequest>()
+    private val countWake = Channel<Unit>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     private val rootPath: String get() = FileRepository.storageRoot.absolutePath
 
     init {
-        // Muat ulang otomatis saat pengaturan "tampilkan file tersembunyi" berubah.
+        startFolderCountWorker()
         viewModelScope.launch {
-            prefs.showHidden.collect { load(_ui.value.current) }
+            prefs.showHidden.collect {
+                if (initializedHidden) {
+                    clearFolderCounts(invalidateAll = true)
+                } else {
+                    initializedHidden = true
+                }
+                load(_ui.value.current)
+            }
         }
     }
-
-    // ---------- Volume & Navigasi ----------
 
     fun onVolumesUpdated(volumes: List<StorageVolumeInfo>) {
         _ui.update { it.copy(volumes = volumes) }
         if (volumes.isEmpty()) return
-
         val curPath = _ui.value.current.absolutePath
         val trashPath = FileRepository.trashDir.absolutePath
         val insidePrimary = StorageVolumeLogic.findActiveVolume(
             curPath,
             volumes.filter { it.isPrimary },
         ) != null || curPath.startsWith(trashPath)
-
         if (!insidePrimary) {
             val active = StorageVolumeLogic.findActiveVolume(curPath, volumes)
             if (active == null || !active.accessible) {
+                clearFolderCounts(invalidateAll = true)
                 load(FileRepository.storageRoot)
                 _snack.trySend(Snack(Msg.STORAGE_REMOVED))
             }
@@ -141,31 +171,151 @@ class BrowserViewModel(
         load(_ui.value.current)
     }
 
+    fun setSortMode(sort: BrowserSort) {
+        if (prefs.sortMode.value == sort) return
+        prefs.setSortMode(sort)
+        reapplyFilterAndSort(rawItems, _ui.value.filter, sort)
+    }
+
+    fun setViewMode(mode: BrowserViewMode) {
+        if (prefs.viewMode.value == mode) return
+        prefs.setViewMode(mode)
+    }
+
+    fun toggleQuickCategory(category: BrowserCategory?) {
+        val currentFilter = _ui.value.filter
+        val nextFilter = if (category == null) {
+            BrowserFilterState()
+        } else {
+            val nextCats = if (currentFilter.categories == setOf(category)) {
+                emptySet()
+            } else {
+                setOf(category)
+            }
+            currentFilter.copy(categories = nextCats)
+        }
+        updateFilter(nextFilter)
+    }
+
+    fun updateFilter(filter: BrowserFilterState) {
+        _ui.update { it.copy(filter = filter) }
+        reapplyFilterAndSort(rawItems, filter, prefs.sortMode.value)
+    }
+
+    fun resetFilter() {
+        if (_ui.value.filter.isDefault) return
+        updateFilter(BrowserFilterState())
+    }
+
+    fun requestFolderCount(path: String) {
+        val showHidden = prefs.showHidden.value
+        var shouldWake = false
+        synchronized(countCacheLock) {
+            if (countCache.containsKey(path) || pendingCounts.containsKey(path)) return
+            if (pendingCounts.size >= MAX_PENDING_COUNTS) {
+                val iter = pendingCounts.entries.iterator()
+                if (iter.hasNext()) {
+                    iter.next()
+                    iter.remove()
+                }
+            }
+            pendingCounts[path] = CountRequest(path, showHidden, countEpoch)
+            shouldWake = true
+        }
+        if (shouldWake) {
+            countWake.trySend(Unit)
+        }
+    }
+
     fun load(dir: File = _ui.value.current) {
         loadJob?.cancel()
+        filterJob?.cancel()
+        val sameDir = dir == _ui.value.current
+        if (sameDir && rawItems.isNotEmpty()) {
+            clearFolderCounts(invalidateAll = false, dirPath = dir.absolutePath)
+        }
         savedStateHandle[KEY_CURRENT_PATH] = dir.absolutePath
         _ui.update { s ->
             s.copy(
                 current = dir,
                 loading = true,
                 readError = false,
-                selected = if (dir == s.current) s.selected else emptySet(),
+                selected = if (sameDir) s.selected else emptySet(),
             )
         }
         val locale = lastLocale
+        val showHidden = prefs.showHidden.value
+        val filter = _ui.value.filter
+        val sort = prefs.sortMode.value
         loadJob = viewModelScope.launch {
             try {
-                val items = FileRepository.list(dir, prefs.showHidden.value, locale)
-                _ui.update { it.copy(items = items, loading = false) }
-            } catch (e: IOException) {
-                _ui.update { it.copy(items = emptyList(), loading = false, readError = true) }
-            } catch (e: SecurityException) {
-                _ui.update { it.copy(items = emptyList(), loading = false, readError = true) }
+                val listed = FileRepository.list(dir, showHidden, locale)
+                val grouped = withContext(Dispatchers.Default) {
+                    FileRepository.filterAndSort(listed, filter, sort)
+                }
+                rawItems = listed
+                _ui.update { s ->
+                    val visiblePaths = if (s.selected.isEmpty()) null else grouped.combined.map { it.path }.toSet()
+                    s.copy(
+                        folders = grouped.folders,
+                        files = grouped.files,
+                        items = grouped.combined,
+                        loading = false,
+                        selected = if (visiblePaths == null) s.selected else s.selected.intersect(visiblePaths),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                rawItems = emptyList()
+                _ui.update {
+                    it.copy(
+                        folders = emptyList(),
+                        files = emptyList(),
+                        items = emptyList(),
+                        loading = false,
+                        readError = true,
+                    )
+                }
+            } catch (_: SecurityException) {
+                rawItems = emptyList()
+                _ui.update {
+                    it.copy(
+                        folders = emptyList(),
+                        files = emptyList(),
+                        items = emptyList(),
+                        loading = false,
+                        readError = true,
+                    )
+                }
             }
         }
     }
 
-    /** Naik satu folder di dalam volume aktif. Mengembalikan false jika sudah di akar volume. */
+    private fun reapplyFilterAndSort(
+        source: List<FileItem>,
+        filter: BrowserFilterState,
+        sort: BrowserSort,
+    ) {
+        filterJob?.cancel()
+        if (_ui.value.loading) return
+        filterJob = viewModelScope.launch {
+            val grouped = withContext(Dispatchers.Default) {
+                FileRepository.filterAndSort(source, filter, sort)
+            }
+            _ui.update { s ->
+                if (s.filter != filter) return@update s
+                val visiblePaths = if (s.selected.isEmpty()) null else grouped.combined.map { it.path }.toSet()
+                s.copy(
+                    folders = grouped.folders,
+                    files = grouped.files,
+                    items = grouped.combined,
+                    selected = if (visiblePaths == null) s.selected else s.selected.intersect(visiblePaths),
+                )
+            }
+        }
+    }
+
     fun goUp(): Boolean {
         val cur = _ui.value.current
         val activeRoot = StorageVolumeLogic.findActiveVolume(cur.absolutePath, _ui.value.volumes)?.path
@@ -178,8 +328,6 @@ class BrowserViewModel(
         return true
     }
 
-    // ---------- Seleksi ----------
-
     fun toggleSelect(item: FileItem) {
         _ui.update { s ->
             val set = s.selected.toMutableSet()
@@ -189,12 +337,8 @@ class BrowserViewModel(
     }
 
     fun selectAll() = _ui.update { s -> s.copy(selected = s.items.map { it.path }.toSet()) }
-
     fun clearSelection() = _ui.update { it.copy(selected = emptySet()) }
-
     private fun selectedFiles(): List<File> = _ui.value.selected.map { File(it) }
-
-    // ---------- Salin, pindah, tempel ----------
 
     fun copySelection(move: Boolean) {
         val files = selectedFiles()
@@ -213,7 +357,6 @@ class BrowserViewModel(
             title = if (cb.move) R.string.op_moving else R.string.op_copying,
             sources = cb.files,
             validate = {
-                // Validasi di thread IO agar tidak memblokir main thread.
                 val dstCanon = dstDir.canonicalPath
                 val invalid = cb.files.any { src ->
                     if (!Files.isDirectory(src.toPath(), LinkOption.NOFOLLOW_LINKS)) {
@@ -244,8 +387,6 @@ class BrowserViewModel(
         )
     }
 
-    // ---------- Hapus ----------
-
     fun deleteSelected(permanent: Boolean) {
         if (isBusy()) return
         val files = selectedFiles()
@@ -271,7 +412,7 @@ class BrowserViewModel(
             )
         } else {
             val trash = FileRepository.trashDir
-            val moved = mutableListOf<Pair<File, File>>() // (asal, lokasi di sampah)
+            val moved = mutableListOf<Pair<File, File>>()
             runOp(
                 title = R.string.op_trashing,
                 sources = files,
@@ -325,8 +466,6 @@ class BrowserViewModel(
         )
     }
 
-    // ---------- Ganti nama & folder baru ----------
-
     fun rename(target: File, newName: String) {
         setDialog(DialogType.NONE)
         if (isBusy()) return
@@ -359,9 +498,12 @@ class BrowserViewModel(
                     if (target.renameTo(dst)) Msg.RENAMED else Msg.FAILED
                 }
                 _snack.trySend(Snack(outcome))
-                if (outcome == Msg.RENAMED && _ui.value.current == dir) {
-                    clearSelection()
-                    load(dir)
+                if (outcome == Msg.RENAMED) {
+                    clearFolderCounts(invalidateAll = false, dirPath = target.absolutePath)
+                    if (_ui.value.current == dir) {
+                        clearSelection()
+                        load(dir)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -396,6 +538,7 @@ class BrowserViewModel(
                 }
                 _snack.trySend(Snack(outcome))
                 if (outcome == Msg.FOLDER_CREATED && _ui.value.current == dir) {
+                    clearFolderCounts(invalidateAll = false, dirPath = dir.absolutePath)
                     load(dir)
                 }
             } catch (e: CancellationException) {
@@ -408,13 +551,124 @@ class BrowserViewModel(
         }
     }
 
-    // ---------- Dialog & operasi latar ----------
+    fun createTextFile(name: String, onCreated: ((File) -> Unit)? = null) {
+        setDialog(DialogType.NONE)
+        if (isBusy()) return
+        val fileName = name.trim()
+        if (fileName.isEmpty()) return
+        if (!isValidEntryName(fileName)) {
+            _snack.trySend(Snack(Msg.INVALID_NAME))
+            return
+        }
+        val dir = _ui.value.current
+        opJob = viewModelScope.launch {
+            try {
+                val createdFile = withContext(Dispatchers.IO) {
+                    val target = File(dir, fileName)
+                    try {
+                        Files.createFile(target.toPath())
+                        target
+                    } catch (_: FileAlreadyExistsException) {
+                        null
+                    }
+                }
+                if (createdFile == null) {
+                    _snack.trySend(Snack(Msg.NAME_EXISTS))
+                    return@launch
+                }
+                _snack.trySend(Snack(Msg.FILE_CREATED))
+                if (_ui.value.current == dir) {
+                    clearFolderCounts(invalidateAll = false, dirPath = dir.absolutePath)
+                    load(dir)
+                }
+                onCreated?.invoke(createdFile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                _snack.trySend(Snack(Msg.FAILED))
+            } catch (_: SecurityException) {
+                _snack.trySend(Snack(Msg.FAILED))
+            }
+        }
+    }
 
     fun setDialog(type: DialogType, target: File? = null) =
         _ui.update { it.copy(dialog = type, dialogTarget = target) }
 
     fun cancelOperation() {
         opJob?.cancel()
+    }
+
+    private fun startFolderCountWorker() {
+        viewModelScope.launch(Dispatchers.IO) {
+            var lastEmit = 0L
+            for (@Suppress("UNUSED_VARIABLE") signal in countWake) {
+                while (true) {
+                    val batch = synchronized(countCacheLock) {
+                        if (pendingCounts.isEmpty()) {
+                            emptyList()
+                        } else {
+                            val taken = ArrayList<CountRequest>(minOf(pendingCounts.size, COUNT_BATCH_SIZE))
+                            val iter = pendingCounts.entries.iterator()
+                            while (iter.hasNext() && taken.size < COUNT_BATCH_SIZE) {
+                                taken.add(iter.next().value)
+                                iter.remove()
+                            }
+                            taken
+                        }
+                    }
+                    if (batch.isEmpty()) break
+                    var dirty = false
+                    for (idx in batch.indices) {
+                        val req = batch[idx]
+                        val shouldScan = synchronized(countCacheLock) {
+                            req.epoch == countEpoch && !countCache.containsKey(req.path)
+                        }
+                        if (!shouldScan) continue
+                        val count = FileRepository.countChildren(File(req.path), req.showHidden)
+                        synchronized(countCacheLock) {
+                            if (req.epoch == countEpoch) {
+                                countCache[req.path] = count
+                                dirty = true
+                            }
+                        }
+                        val now = SystemClock.elapsedRealtime()
+                        if (dirty && (idx == batch.lastIndex || now - lastEmit >= COUNT_EMIT_INTERVAL_MS)) {
+                            lastEmit = now
+                            val snapshot = synchronized(countCacheLock) { countCache.toMap() }
+                            _folderCounts.value = snapshot
+                            dirty = false
+                        }
+                    }
+                    if (dirty) {
+                        lastEmit = SystemClock.elapsedRealtime()
+                        val snapshot = synchronized(countCacheLock) { countCache.toMap() }
+                        _folderCounts.value = snapshot
+                    }
+                }
+            }
+        }
+    }
+
+    private fun clearFolderCounts(invalidateAll: Boolean, dirPath: String? = null) {
+        val snapshot = synchronized(countCacheLock) {
+            countEpoch++
+            pendingCounts.clear()
+            if (invalidateAll || dirPath == null) {
+                countCache.clear()
+            } else {
+                val prefix = if (dirPath.endsWith(File.separator)) dirPath else "$dirPath${File.separator}"
+                val iter = countCache.keys.iterator()
+                while (iter.hasNext()) {
+                    val key = iter.next()
+                    if (key == dirPath || key.startsWith(prefix)) {
+                        iter.remove()
+                    }
+                }
+            }
+            countCache.toMap()
+        }
+        _folderCounts.value = snapshot
     }
 
     private fun isBusy(): Boolean {
@@ -437,7 +691,6 @@ class BrowserViewModel(
         val maxBytes = 240
         val candidate = prefix + originalName
         if (candidate.toByteArray(Charsets.UTF_8).size <= maxBytes) return candidate
-
         val prefixBytes = prefix.toByteArray(Charsets.UTF_8).size
         val dot = originalName.lastIndexOf('.').takeIf { it > 0 } ?: originalName.length
         val base = originalName.substring(0, dot)
@@ -514,19 +767,35 @@ class BrowserViewModel(
                     _snack.trySend(Snack(Msg.CANCELED))
                 }
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 _snack.trySend(Snack(Msg.FAILED))
             } finally {
                 _op.value = null
                 _opActive.value = false
                 if (accepted) {
+                    clearFolderCounts(invalidateAll = true)
                     load(_ui.value.current)
                 }
             }
         }
     }
 
+    override fun onCleared() {
+        loadJob?.cancel()
+        filterJob?.cancel()
+        opJob?.cancel()
+        countWake.close()
+        synchronized(countCacheLock) {
+            pendingCounts.clear()
+            countCache.clear()
+        }
+    }
+
     private companion object {
         const val KEY_CURRENT_PATH = "current_path"
+        const val MAX_FOLDER_COUNT_CACHE = 512
+        const val MAX_PENDING_COUNTS = 64
+        const val COUNT_BATCH_SIZE = 8
+        const val COUNT_EMIT_INTERVAL_MS = 60L
     }
 }

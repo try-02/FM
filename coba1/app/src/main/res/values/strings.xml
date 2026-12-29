@@ -81,6 +81,7 @@
     <string name="snack_pasted">Done</string>
     <string name="snack_renamed">Renamed</string>
     <string name="snack_folder_created">Folder created</string>
+    <string name="snack_file_created">File created</string>
     <string name="snack_canceled">Operation canceled</string>
     <string name="snack_failed">Operation failed</string>
     <string name="snack_self_copy">Cannot copy a folder into itself</string>
