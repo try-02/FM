@@ -52,6 +52,7 @@
     <string name="new_folder_title">Folder baru</string>
     <string name="input_name">Nama</string>
     <!-- States -->
+    <string name="cd_loading">Memuat isi</string>
     <string name="folder_empty">Folder ini kosong</string>
     <string name="read_error">Folder tidak bisa dibaca</string>
     <string name="open_error">Tidak ada app untuk membuka file ini</string>

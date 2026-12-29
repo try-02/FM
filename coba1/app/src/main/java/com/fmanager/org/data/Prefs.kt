@@ -7,10 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
-
 enum class HexBytesMode { AUTO, EIGHT, SIXTEEN }
 
-/** Pengaturan app. Menyimpan ApplicationContext saja, bukan Activity. */
 class Prefs(context: Context) {
     private val sp = context.applicationContext
         .getSharedPreferences("fmanager_prefs", Context.MODE_PRIVATE)
@@ -22,7 +20,7 @@ class Prefs(context: Context) {
     )
     val theme: StateFlow<ThemeMode> = _theme.asStateFlow()
 
-    private val _dynamic = MutableStateFlow(sp.getBoolean(K_DYNAMIC, true))
+    private val _dynamic = MutableStateFlow(sp.getBoolean(K_DYNAMIC, false))
     val dynamicColor: StateFlow<Boolean> = _dynamic.asStateFlow()
 
     private val _amoled = MutableStateFlow(sp.getBoolean(K_AMOLED, false))

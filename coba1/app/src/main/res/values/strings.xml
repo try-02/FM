@@ -56,6 +56,7 @@
     <string name="new_folder_title">New folder</string>
     <string name="input_name">Name</string>
     <!-- States -->
+    <string name="cd_loading">Loading content</string>
     <string name="folder_empty">This folder is empty</string>
     <string name="read_error">Cannot read this folder</string>
     <string name="open_error">No app can open this file</string>
