@@ -81,6 +81,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -95,6 +96,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -134,6 +136,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fmanager.org.R
@@ -331,9 +334,15 @@ fun BrowserScreen(
         },
     ) {
         val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+        val showFloatingFab = !opActive && !selecting && ui.clipboard == null && resumeSummary == null
         Scaffold(
             modifier = if (selecting) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             containerColor = MaterialTheme.colorScheme.background,
+            floatingActionButton = {
+                if (showFloatingFab) {
+                    CreateNewFab(onClick = { activeSheet = BrowserSheetType.CREATE_NEW })
+                }
+            },
             topBar = {
                 AnimatedContent(
                     targetState = selecting,
@@ -491,7 +500,7 @@ fun BrowserScreen(
                             },
                             contentInsets = bottomAndHorizontalInsets,
                         )
-                    } else if (!opActive) {
+                    } else if (!opActive && resumeSummary != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -500,38 +509,17 @@ fun BrowserScreen(
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (resumeSummary != null) {
-                                ResumeEditorBar(
-                                    summary = resumeSummary,
-                                    expanded = resumeExpanded,
-                                    onToggleExpanded = { resumeExpanded = !resumeExpanded },
-                                    onContinueEditing = {
-                                        resumeExpanded = false
-                                        onOpenEditor()
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            } else {
-                                Spacer(Modifier.weight(1f))
-                            }
-                            FloatingActionButton(
-                                onClick = { activeSheet = BrowserSheetType.CREATE_NEW },
-                                shape = MaterialTheme.shapes.large,
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                elevation = FloatingActionButtonDefaults.elevation(
-                                    defaultElevation = 0.dp,
-                                    pressedElevation = 0.dp,
-                                    focusedElevation = 0.dp,
-                                    hoveredElevation = 0.dp,
-                                ),
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = stringResource(R.string.action_create_new),
-                                )
-                            }
+                            ResumeEditorBar(
+                                summary = resumeSummary,
+                                expanded = resumeExpanded,
+                                onToggleExpanded = { resumeExpanded = !resumeExpanded },
+                                onContinueEditing = {
+                                    resumeExpanded = false
+                                    onOpenEditor()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            CreateNewFab(onClick = { activeSheet = BrowserSheetType.CREATE_NEW })
                         }
                     }
                 }
@@ -599,6 +587,7 @@ fun BrowserScreen(
                         gridState = gridState,
                         onItemClick = onItemClick,
                         onItemLongClick = vm::toggleSelect,
+                        bottomContentPadding = if (showFloatingFab) 72.dp else 16.dp,
                     )
                     else -> BrowserItemsList(
                         vm = vm,
@@ -609,6 +598,7 @@ fun BrowserScreen(
                         listState = listState,
                         onItemClick = onItemClick,
                         onItemLongClick = vm::toggleSelect,
+                        bottomContentPadding = if (showFloatingFab) 72.dp else 16.dp,
                     )
                 }
             }
@@ -892,12 +882,13 @@ private fun BrowserItemsList(
     listState: LazyListState,
     onItemClick: (FileItem) -> Unit,
     onItemLongClick: (FileItem) -> Unit,
+    bottomContentPadding: Dp,
 ) {
     val folderCounts by vm.folderCounts.collectAsStateWithLifecycle()
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = bottomContentPadding),
     ) {
         if (folders.isNotEmpty()) {
             item(key = "hdr_folders", contentType = "header") {
@@ -958,13 +949,14 @@ private fun BrowserItemsGrid(
     gridState: LazyGridState,
     onItemClick: (FileItem) -> Unit,
     onItemLongClick: (FileItem) -> Unit,
+    bottomContentPadding: Dp,
 ) {
     val folderCounts by vm.folderCounts.collectAsStateWithLifecycle()
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         state = gridState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bottomContentPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1114,6 +1106,29 @@ private fun FileGridCard(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CreateNewFab(onClick: () -> Unit) {
+    SmallFloatingActionButton(
+        onClick = onClick,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        // opsional: tetap flat sesuai desain app-mu; hapus blok ini utk elevation default
+/*        elevation = FloatingActionButtonDefaults.elevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
+            focusedElevation = 0.dp,
+            hoveredElevation = 0.dp,
+        ), */
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = stringResource(R.string.action_create_new),
+            modifier = Modifier.size(FloatingActionButtonDefaults.MediumIconSize),
+        )
     }
 }
 
