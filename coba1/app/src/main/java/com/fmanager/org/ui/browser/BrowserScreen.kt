@@ -1099,7 +1099,7 @@ private fun FileGridCard(
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     modifier = Modifier
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
                         .height(titleHeight),
                 )
                 if (subtitle.isNotEmpty()) {
