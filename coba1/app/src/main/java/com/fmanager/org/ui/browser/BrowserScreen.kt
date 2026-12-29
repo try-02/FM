@@ -339,8 +339,7 @@ fun BrowserScreen(
         val hasClipboardBar = !opActive && !selecting && ui.clipboard != null
         val showBottomBar = opActive || hasClipboardBar || selecting || (!opActive && resumeSummary != null)
         val systemBottomAndHorizontalInsets = WindowInsets.navigationBars
-        
-        union(WindowInsets.displayCutout)
+            .union(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
         Scaffold(
             modifier = if (selecting) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -436,16 +435,16 @@ fun BrowserScreen(
             },
             bottomBar = {
                 if (showBottomBar) {
-                    val horizontalInsets = WindowInsets.navigationBars
-                        .union(WindowInsets.displayCutout)
-                        .only(WindowInsetsSides.Horizontal)
+                    val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                    val horizontalInsets = bottomInsets.only(WindowInsetsSides.Horizontal)
+                    val bottomAndHorizontalInsets = systemBottomAndHorizontalInsets
                     Column {
-                        if (opActive) {
-                            OperationBarSlot(
-                                vm = vm,
-                                contentInsets = if (!hasClipboardBar && !selecting) systemBottomAndHorizontalInsets else horizontalInsets,
-                            )
-                        }
+                    if (opActive) {
+                        OperationBarSlot(
+                            vm = vm,
+                            contentInsets = if (!hasClipboardBar && !selecting) bottomAndHorizontalInsets else horizontalInsets,
+                        )
+                    }
                     if (hasClipboardBar) {
                         ui.clipboard?.let { cb ->
                             ClipboardBar(
@@ -453,7 +452,7 @@ fun BrowserScreen(
                                 move = cb.move,
                                 onCancel = vm::clearClipboard,
                                 onPaste = vm::paste,
-                                contentInsets = systemBottomAndHorizontalInsets,
+                                contentInsets = bottomAndHorizontalInsets,
                             )
                         }
                     } else if (selecting) {
@@ -509,13 +508,11 @@ fun BrowserScreen(
                             },
                             contentInsets = bottomAndHorizontalInsets,
                         )
-                        contentInsets = systemBottomAndHorizontalInsets,
-                        )
                     } else if (!opActive && resumeSummary != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .windowInsetsPadding(systemBottomAndHorizontalInsets)
+                                .windowInsetsPadding(bottomAndHorizontalInsets)
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -537,12 +534,12 @@ fun BrowserScreen(
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
-             Column(
-                 modifier = Modifier
+            Column(
+                modifier = Modifier
                     .padding(padding)
                     .consumeWindowInsets(padding)
                     .fillMaxSize(),
-             ) {
+            ) {
                 if (!atVolumeRoot) {
                     BreadcrumbChips(
                         current = ui.current,
@@ -686,7 +683,6 @@ fun BrowserScreen(
         )
         DialogType.NONE -> Unit
     }
-}
 }
 
 @Composable
@@ -1056,10 +1052,6 @@ private fun FileGridCard(
         null
     } else {
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    }
-
-    val titleHeight = with(LocalDensity.current) {
-        (MaterialTheme.typography.bodySmall.lineHeight * 2).toDp()
     }
 
     Surface(
