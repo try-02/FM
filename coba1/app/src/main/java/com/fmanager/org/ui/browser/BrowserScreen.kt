@@ -84,7 +84,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -338,7 +337,6 @@ fun BrowserScreen(
         val showFloatingFab = !opActive && !selecting && ui.clipboard == null && resumeSummary == null
         val navBottom = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
             .asPaddingValues().calculateBottomPadding()
-        val bottomContentPadding = if (showFloatingFab) navBottom + 72.dp else 16.dp
         Scaffold(
             modifier = if (selecting) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             containerColor = MaterialTheme.colorScheme.background,
@@ -1122,19 +1120,15 @@ private fun FileGridCard(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CreateNewFab(onClick: () -> Unit) {
+private fun CreateNewFab(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     SmallFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
-        // opsional: tetap flat sesuai desain app-mu; hapus blok ini utk elevation default
-/*        elevation = FloatingActionButtonDefaults.elevation(
-            defaultElevation = 0.dp,
-            pressedElevation = 0.dp,
-            focusedElevation = 0.dp,
-            hoveredElevation = 0.dp,
-        ), */
     ) {
         Icon(
             imageVector = Icons.Filled.Add,

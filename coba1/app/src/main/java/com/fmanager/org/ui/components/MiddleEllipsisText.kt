@@ -19,7 +19,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 
 @Composable
-@Composable
 fun MiddleEllipsisText(
     text: String,
     modifier: Modifier = Modifier,
