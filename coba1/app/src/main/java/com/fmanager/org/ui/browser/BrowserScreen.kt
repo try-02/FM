@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -335,20 +336,20 @@ fun BrowserScreen(
     ) {
         val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
         val showFloatingFab = !opActive && !selecting && ui.clipboard == null && resumeSummary == null
-        val navBottom = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-            .asPaddingValues().calculateBottomPadding()
+        val hasClipboardBar = !opActive && !selecting && ui.clipboard != null
+        val showBottomBar = opActive || hasClipboardBar || selecting || (!opActive && resumeSummary != null)
+        val systemBottomAndHorizontalInsets = WindowInsets.navigationBars
+        
+        union(WindowInsets.displayCutout)
+            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
         Scaffold(
             modifier = if (selecting) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets(0),
+            contentWindowInsets = systemBottomAndHorizontalInsets,
             floatingActionButton = {
                 if (showFloatingFab) {
                     CreateNewFab(
                         onClick = { activeSheet = BrowserSheetType.CREATE_NEW },
-                        modifier = Modifier.windowInsetsPadding(
-                            WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-                        ),
                     )
                 }
             },
@@ -434,18 +435,17 @@ fun BrowserScreen(
                 }
             },
             bottomBar = {
-                val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                val horizontalInsets = bottomInsets.only(WindowInsetsSides.Horizontal)
-                val bottomAndHorizontalInsets =
-                    bottomInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
-                val hasClipboardBar = !opActive && !selecting && ui.clipboard != null
-                Column {
-                    if (opActive) {
-                        OperationBarSlot(
-                            vm = vm,
-                            contentInsets = if (!hasClipboardBar && !selecting) bottomAndHorizontalInsets else horizontalInsets,
-                        )
-                    }
+                if (showBottomBar) {
+                    val horizontalInsets = WindowInsets.navigationBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Horizontal)
+                    Column {
+                        if (opActive) {
+                            OperationBarSlot(
+                                vm = vm,
+                                contentInsets = if (!hasClipboardBar && !selecting) systemBottomAndHorizontalInsets else horizontalInsets,
+                            )
+                        }
                     if (hasClipboardBar) {
                         ui.clipboard?.let { cb ->
                             ClipboardBar(
@@ -453,7 +453,7 @@ fun BrowserScreen(
                                 move = cb.move,
                                 onCancel = vm::clearClipboard,
                                 onPaste = vm::paste,
-                                contentInsets = bottomAndHorizontalInsets,
+                                contentInsets = systemBottomAndHorizontalInsets,
                             )
                         }
                     } else if (selecting) {
@@ -509,11 +509,13 @@ fun BrowserScreen(
                             },
                             contentInsets = bottomAndHorizontalInsets,
                         )
+                        contentInsets = systemBottomAndHorizontalInsets,
+                        )
                     } else if (!opActive && resumeSummary != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .windowInsetsPadding(bottomAndHorizontalInsets)
+                                .windowInsetsPadding(systemBottomAndHorizontalInsets)
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -535,11 +537,12 @@ fun BrowserScreen(
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
-            Column(
-                modifier = Modifier
+             Column(
+                 modifier = Modifier
                     .padding(padding)
+                    .consumeWindowInsets(padding)
                     .fillMaxSize(),
-            ) {
+             ) {
                 if (!atVolumeRoot) {
                     BreadcrumbChips(
                         current = ui.current,
@@ -1099,9 +1102,8 @@ private fun FileGridCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(titleHeight),
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 if (subtitle.isNotEmpty()) {
                     Text(

@@ -1,22 +1,5 @@
-package com.fmanager.org.ui.components
-
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun MiddleEllipsisText(
@@ -26,8 +9,10 @@ fun MiddleEllipsisText(
     color: Color = Color.Unspecified,
     textAlign: TextAlign? = null,
     maxLines: Int = 1,
+    minLines: Int = 1,
 ) {
     val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     val fixedStyle = remember(style) {
         style.copy(
             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -37,13 +22,27 @@ fun MiddleEllipsisText(
             ),
         )
     }
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val widthPx = if (constraints.hasBoundedWidth) {
-            with(LocalDensity.current) { maxWidth.toPx() }.toInt()
-        } else 0
-        val display = remember(text, widthPx, fixedStyle, maxLines) {
+    val minHeight = remember(measurer, fixedStyle, minLines, density) {
+        if (minLines <= 1) 0.dp
+        else {
+            val sample = List(minLines) { "Ag" }.joinToString("\n")
+            val heightPx = measurer.measure(
+                text = sample,
+                style = fixedStyle,
+                maxLines = minLines,
+            ).size.height
+            with(density) { heightPx.toDp() }
+        }
+    }
+    BoxWithConstraints(
+        modifier = modifier.heightIn(min = minHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        val widthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        val heightPx = if (constraints.hasBoundedHeight) constraints.maxHeight else Constraints.Infinity
+        val display = remember(text, widthPx, heightPx, fixedStyle, maxLines) {
             if (widthPx <= 0) text
-            else middleEllipsize(text, measurer, fixedStyle, widthPx, maxLines)
+            else middleEllipsize(text, measurer, fixedStyle, widthPx, heightPx, maxLines)
         }
         Text(
             text = display,
@@ -62,9 +61,10 @@ private fun middleEllipsize(
     measurer: TextMeasurer,
     style: TextStyle,
     maxWidthPx: Int,
+    maxHeightPx: Int,
     maxLines: Int,
 ): String {
-    val constraints = Constraints(maxWidth = maxWidthPx)
+    val constraints = Constraints(maxWidth = maxWidthPx, maxHeight = maxHeightPx)
     fun fits(candidate: String): Boolean = !measurer.measure(
         text = candidate,
         style = style,
@@ -76,9 +76,8 @@ private fun middleEllipsize(
 
     if (fits(text)) return text
 
-    // Binary search: ambil N karakter dari awal + N dari akhir
     var low = 0
-    var high = text.length / 2
+    var high = (text.length - 1) / 2
     var best = "…"
     while (low <= high) {
         val mid = (low + high) / 2
