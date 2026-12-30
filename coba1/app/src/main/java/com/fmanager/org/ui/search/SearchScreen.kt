@@ -781,6 +781,7 @@ fun SearchScreen(
         )
     }
 }
+}
 
 @Composable
 private fun ActiveRemovableChip(
