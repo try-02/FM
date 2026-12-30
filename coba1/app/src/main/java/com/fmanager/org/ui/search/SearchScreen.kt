@@ -353,7 +353,7 @@ fun SearchScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 4.dp),
+                                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -368,16 +368,19 @@ fun SearchScreen(
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     ),
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    onKeyboardAction = { runSearch() },
+                                    lineLimits = TextFieldLineLimits.MultiLine(
+                                        minHeightInLines = 1,
+                                        maxHeightInLines = 4,
+                                    ),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                     decorator = { innerTextField ->
                                         Box(
                                             contentAlignment = Alignment.CenterStart,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .heightIn(min = 40.dp),
+                                                .heightIn(min = 40.dp)
+                                                .padding(vertical = 8.dp),
                                         ) {
                                             if (contentState.text.isEmpty()) {
                                                 Text(
@@ -415,7 +418,6 @@ fun SearchScreen(
                                 }
                             }
                         }
-                    }
 
                     Row(
                         modifier = Modifier

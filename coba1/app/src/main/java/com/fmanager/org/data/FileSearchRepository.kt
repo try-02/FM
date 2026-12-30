@@ -288,6 +288,7 @@ object FileSearchRepository {
         ctx: CoroutineContext,
     ): String? {
         if (needle.isEmpty()) return ""
+        val normalizedNeedle = normalizeLineEndings(needle)
         return try {
             BufferedInputStream(
                 Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS),
@@ -305,9 +306,11 @@ object FileSearchRepository {
                 if (TextFileRepository.looksBinary(sample, sampleLen)) return null
                 bis.reset()
                 val ignoreCase = !caseSensitive
-                val effectiveChunk = maxOf(chunkChars, needle.length + 64)
-                val overlap = (needle.length - 1).coerceAtLeast(0)
+                val effectiveChunk = maxOf(chunkChars, normalizedNeedle.length + 64)
+                val overlap = (normalizedNeedle.length - 1).coerceAtLeast(0)
                 val buf = CharArray(effectiveChunk)
+                val chunkSb = StringBuilder(effectiveChunk)
+                var prevWasCr = false
                 var carry = ""
                 val decoder = Charsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPLACE)
@@ -318,10 +321,28 @@ object FileSearchRepository {
                         val n = reader.read(buf)
                         if (n < 0) break
                         if (n == 0) continue
-                        val window = if (carry.isEmpty()) String(buf, 0, n) else carry + String(buf, 0, n)
-                        val idx = window.indexOf(needle, startIndex = 0, ignoreCase = ignoreCase)
+                        chunkSb.setLength(0)
+                        for (i in 0 until n) {
+                            val ch = buf[i]
+                            if (ch == '\n') {
+                                if (prevWasCr) {
+                                    prevWasCr = false
+                                } else {
+                                    chunkSb.append('\n')
+                                }
+                            } else if (ch == '\r') {
+                                chunkSb.append('\n')
+                                prevWasCr = true
+                            } else {
+                                prevWasCr = false
+                                chunkSb.append(ch)
+                            }
+                        }
+                        val chunk = chunkSb.toString()
+                        val window = if (carry.isEmpty()) chunk else carry + chunk
+                        val idx = window.indexOf(normalizedNeedle, startIndex = 0, ignoreCase = ignoreCase)
                         if (idx >= 0) {
-                            return buildSnippet(window, idx, needle.length)
+                            return buildSnippet(window, idx, normalizedNeedle.length)
                         }
                         carry = if (overlap == 0) {
                             ""
@@ -340,14 +361,44 @@ object FileSearchRepository {
             null
         }
     }
+
+    private fun normalizeLineEndings(text: String): String {
+        if (text.indexOf('\r') < 0) return text
+        val sb = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch == '\r') {
+                sb.append('\n')
+                if (i + 1 < text.length && text[i + 1] == '\n') {
+                    i++
+                }
+            } else {
+                sb.append(ch)
+            }
+            i++
+        }
+        return sb.toString()
+    }
+
     private fun buildSnippet(window: String, matchStart: Int, matchLen: Int): String {
         val from = (matchStart - 28).coerceAtLeast(0)
         val to = (matchStart + matchLen + 44).coerceAtMost(window.length)
-        val slice = window.substring(from, to)
-            .replace('\r', ' ')
-            .replace('\n', ' ')
-            .replace('\t', ' ')
-            .trim()
+        val sb = StringBuilder(to - from)
+        var lastWasSpace = true
+        for (i in from until to) {
+            val ch = window[i]
+            if (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ') {
+                if (!lastWasSpace) {
+                    sb.append(' ')
+                    lastWasSpace = true
+                }
+            } else {
+                sb.append(ch)
+                lastWasSpace = false
+            }
+        }
+        val slice = sb.toString().trimEnd()
         val prefix = if (from > 0) "…" else ""
         val suffix = if (to < window.length) "…" else ""
         return "$prefix$slice$suffix"
