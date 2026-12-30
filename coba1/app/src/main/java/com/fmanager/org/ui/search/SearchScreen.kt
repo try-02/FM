@@ -205,19 +205,21 @@ fun SearchScreen(
             .collect { q -> if (q != latestContent) vm.updateContentQuery(q) }
     }
 
-    val clearSearchFocus = {
+    val clearSearchFocus: () -> Unit = {
         focusManager.clearFocus()
-        keyboardController?.hide()
+        if (keyboardController != null) {
+            keyboardController.hide()
+        }
     }
 
-    val runSearch = {
+    val runSearch: () -> Unit = {
         clearSearchFocus()
         vm.startSearch(locale)
     }
 
     val openContentBar: () -> Unit = {
         vm.setContentBarVisible(true)
-        contentFocusToken++
+        contentFocusToken += 1
     }
 
     BackHandler {
