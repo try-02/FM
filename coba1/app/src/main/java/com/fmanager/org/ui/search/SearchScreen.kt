@@ -418,7 +418,7 @@ fun SearchScreen(
                                 }
                             }
                         }
-
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -780,7 +780,6 @@ fun SearchScreen(
             onDismiss = { filterSheetOpen = false },
         )
     }
-}
 }
 
 @Composable
