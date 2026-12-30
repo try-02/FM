@@ -428,7 +428,12 @@ fun SearchScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                        .padding(
+                                            start = 12.dp,
+                                            end = if (contentState.text.isNotEmpty()) 4.dp else 12.dp,
+                                            top = 2.dp,
+                                            bottom = 2.dp,
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
@@ -474,24 +479,21 @@ fun SearchScreen(
                                             .focusRequester(contentFocusRequester)
                                             .onFocusChanged { contentFocused = it.hasFocus },
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            if (contentState.text.isNotEmpty()) {
+                                    if (contentState.text.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
                                                 contentState.clearText()
                                                 vm.updateContentQuery("")
                                                 vm.refreshOrClearAfterChipChange(locale)
-                                            } else {
-                                                clearSearchFocus()
-                                                vm.setContentBarVisible(false)
-                                            }
-                                        },
-                                        modifier = Modifier.size(38.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = stringResource(R.string.search_clear_query),
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                            },
+                                            modifier = Modifier.size(38.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = stringResource(R.string.search_clear_query),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
