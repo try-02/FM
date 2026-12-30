@@ -2,8 +2,16 @@ package com.fmanager.org.ui.editor
 
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +26,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -34,8 +41,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -47,7 +56,6 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -57,14 +65,12 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
@@ -80,6 +86,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +97,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -98,6 +117,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -162,14 +182,36 @@ fun EditorScreen(
     var menuSheetOpen by remember { mutableStateOf(false) }
     var editorFocused by remember { mutableStateOf(false) }
 
+    var searchFocusToken by remember { mutableIntStateOf(0) }
+    var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var findBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var replaceBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var findFocused by remember { mutableStateOf(false) }
+    var replaceFocused by remember { mutableStateOf(false) }
+
+    val searchBarVisible = !ui.immersive &&
+        ui.search.open &&
+        activeTab != null &&
+        !activeTab.loading &&
+        activeTab.errorRes == null
+    val replaceBarVisible = searchBarVisible &&
+        !activeTab.isPagedMode &&
+        !activeTab.readOnly &&
+        ui.search.showReplace
+    val latestSearchBarVisible by rememberUpdatedState(searchBarVisible)
+    val latestReplaceBarVisible by rememberUpdatedState(replaceBarVisible)
+    val latestAnySearchFocused by rememberUpdatedState(findFocused || replaceFocused)
+
     val hideKeyboard: () -> Unit = {
         controller.hideKeyboard()
         focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+        if (keyboardController != null) {
+            keyboardController.hide()
+        }
         val imm = view.context.getSystemService(InputMethodManager::class.java)
         val token = view.windowToken
-        if (token != null) {
-            imm?.hideSoftInputFromWindow(token, 0)
+        if (imm != null && token != null) {
+            imm.hideSoftInputFromWindow(token, 0)
         }
     }
     val exitEditor: () -> Unit = {
@@ -220,343 +262,411 @@ fun EditorScreen(
         !activeTab.loading &&
         activeTab.errorRes == null
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            if (!ui.immersive) {
-                Column {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                        title = {
-                            if (activeTab != null) {
-                                val openSheetLabel = stringResource(R.string.editor_open_sheet_desc)
-                                val tabCountText = if (ui.tabs.size > 1) {
-                                    pluralStringResource(R.plurals.editor_tab_count, ui.tabs.size, ui.tabs.size)
-                                } else {
-                                    null
-                                }
-                                val dirtyText = if (activeTab.isDirty) {
-                                    stringResource(R.string.editor_unsaved_short)
-                                } else {
-                                    null
-                                }
-                                val roText = if (activeTab.readOnly) {
-                                    stringResource(R.string.editor_read_only_badge)
-                                } else {
-                                    null
-                                }
-                                val binText = if (activeTab.isBinary) {
-                                    stringResource(R.string.editor_binary_badge)
-                                } else {
-                                    null
-                                }
-                                val archiveOrigin = activeTab.archiveOrigin
-                                val archiveText = archiveOrigin?.let {
-                                    stringResource(R.string.editor_inside_archive, it.archiveFile.name)
-                                }
-                                val subtitle = remember(
-                                    tabCountText,
-                                    dirtyText,
-                                    roText,
-                                    binText,
-                                    archiveText,
-                                    activeTab.fontSizeSp,
-                                ) {
-                                    buildList {
-                                        if (tabCountText != null) add(tabCountText)
-                                        if (dirtyText != null) add(dirtyText)
-                                        if (roText != null) add(roText)
-                                        if (binText != null) add(binText)
-                                        if (archiveText != null) add(archiveText)
-                                        if (isEmpty()) add("${activeTab.fontSizeSp.roundToInt()}sp")
-                                    }.joinToString(" • ")
-                                }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootCoords = it }
+            .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    if (!latestSearchBarVisible || !latestAnySearchFocused) {
+                        return@awaitEachGesture
+                    }
 
-                                Column(
-                                    modifier = Modifier
-                                        .clip(MaterialTheme.shapes.small)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = openSheetLabel,
-                                        ) {
-                                            if (!activeTab.isPagedMode) controller.flush()
-                                            menuSheetOpen = true
-                                        }
-                                        .heightIn(min = 48.dp)
-                                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = activeTab.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (activeTab.isDirty) {
-                                            Spacer(Modifier.width(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary),
+                    val downRootPos = rootCoords?.localToRoot(down.position) ?: down.position
+                    val insideFind = findBarBounds?.contains(downRootPos) == true
+                    val insideReplace = latestReplaceBarVisible &&
+                        (replaceBarBounds?.contains(downRootPos) == true)
+                    if (insideFind || insideReplace) {
+                        return@awaitEachGesture
+                    }
+
+                    var cancelled = false
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Final)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if ((change.position - down.position).getDistance() > touchSlop) {
+                            cancelled = true
+                            break
+                        }
+                        if (!change.pressed) {
+                            break
+                        }
+                    }
+                    if (!cancelled) {
+                        hideKeyboard()
+                    }
+                }
+            },
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                if (!ui.immersive) {
+                    Column {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
+                            title = {
+                                if (activeTab != null) {
+                                    val openSheetLabel = stringResource(R.string.editor_open_sheet_desc)
+                                    val tabCountText = if (ui.tabs.size > 1) {
+                                        pluralStringResource(R.plurals.editor_tab_count, ui.tabs.size, ui.tabs.size)
+                                    } else {
+                                        null
+                                    }
+                                    val dirtyText = if (activeTab.isDirty) {
+                                        stringResource(R.string.editor_unsaved_short)
+                                    } else {
+                                        null
+                                    }
+                                    val roText = if (activeTab.readOnly) {
+                                        stringResource(R.string.editor_read_only_badge)
+                                    } else {
+                                        null
+                                    }
+                                    val binText = if (activeTab.isBinary) {
+                                        stringResource(R.string.editor_binary_badge)
+                                    } else {
+                                        null
+                                    }
+                                    val archiveOrigin = activeTab.archiveOrigin
+                                    val archiveText = archiveOrigin?.let {
+                                        stringResource(R.string.editor_inside_archive, it.archiveFile.name)
+                                    }
+                                    val subtitle = remember(
+                                        tabCountText,
+                                        dirtyText,
+                                        roText,
+                                        binText,
+                                        archiveText,
+                                        activeTab.fontSizeSp,
+                                    ) {
+                                        buildList {
+                                            if (tabCountText != null) add(tabCountText)
+                                            if (dirtyText != null) add(dirtyText)
+                                            if (roText != null) add(roText)
+                                            if (binText != null) add(binText)
+                                            if (archiveText != null) add(archiveText)
+                                            if (isEmpty()) add("${activeTab.fontSizeSp.roundToInt()}sp")
+                                        }.joinToString(" • ")
+                                    }
+
+                                    Column(
+                                        modifier = Modifier
+                                            .clip(MaterialTheme.shapes.small)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = openSheetLabel,
+                                            ) {
+                                                if (!activeTab.isPagedMode) controller.flush()
+                                                menuSheetOpen = true
+                                            }
+                                            .heightIn(min = 48.dp)
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = activeTab.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (activeTab.isDirty) {
+                                                Spacer(Modifier.width(6.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary),
+                                                )
+                                            }
+                                            Spacer(Modifier.width(2.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
-                                        Spacer(Modifier.width(2.dp))
-                                        Icon(
-                                            imageVector = Icons.Filled.KeyboardArrowDown,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                } else {
+                                    Text(stringResource(R.string.editor_title))
+                                }
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = exitEditor) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.editor_back_to_browser),
                                     )
                                 }
-                            } else {
-                                Text(stringResource(R.string.editor_title))
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = exitEditor) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(R.string.editor_back_to_browser),
-                                )
-                            }
-                        },
-                        actions = {
+                            },
+                            actions = {
+                                if (activeTab != null) {
+                                    if (!activeTab.isPagedMode && !activeTab.readOnly) {
+                                        IconButton(
+                                            onClick = controller::undo,
+                                            enabled = ui.canUndo,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                                contentDescription = stringResource(R.string.editor_undo),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = controller::redo,
+                                            enabled = ui.canRedo,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Redo,
+                                                contentDescription = stringResource(R.string.editor_redo),
+                                            )
+                                        }
+                                        val saveEnabled = activeTab.isDirty && !ui.saving
+                                        IconButton(
+                                            onClick = {
+                                                controller.flush()
+                                                vm.saveActiveTab()
+                                            },
+                                            enabled = saveEnabled,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Save,
+                                                contentDescription = stringResource(R.string.editor_save),
+                                                tint = if (saveEnabled) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                                },
+                                            )
+                                        }
+                                    }
+                                    if (!activeTab.loading && activeTab.errorRes == null) {
+                                        IconButton(
+                                            onClick = {
+                                                if (!activeTab.isPagedMode) controller.flush()
+                                                if (ui.search.open) {
+                                                    hideKeyboard()
+                                                } else {
+                                                    searchFocusToken += 1
+                                                }
+                                                vm.toggleSearch()
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Search,
+                                                contentDescription = stringResource(R.string.editor_search),
+                                                tint = if (ui.search.open) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        if (ui.saving) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        AnimatedVisibility(
+                            visible = searchBarVisible,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
                             if (activeTab != null) {
-                                if (!activeTab.isPagedMode && !activeTab.readOnly) {
-                                    IconButton(
-                                        onClick = controller::undo,
-                                        enabled = ui.canUndo,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Undo,
-                                            contentDescription = stringResource(R.string.editor_undo),
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = controller::redo,
-                                        enabled = ui.canRedo,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Redo,
-                                            contentDescription = stringResource(R.string.editor_redo),
-                                        )
-                                    }
-                                    val saveEnabled = activeTab.isDirty && !ui.saving
-                                    IconButton(
-                                        onClick = {
-                                            controller.flush()
-                                            vm.saveActiveTab()
-                                        },
-                                        enabled = saveEnabled,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Save,
-                                            contentDescription = stringResource(R.string.editor_save),
-                                            tint = if (saveEnabled) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                            },
-                                        )
+                                DisposableEffect(Unit) {
+                                    onDispose {
+                                        findFocused = false
+                                        replaceFocused = false
+                                        findBarBounds = null
+                                        replaceBarBounds = null
                                     }
                                 }
-                                if (!activeTab.loading && activeTab.errorRes == null) {
-                                    IconButton(
-                                        onClick = {
+                                key(activeTab.id) {
+                                    SearchReplaceBar(
+                                        search = ui.search,
+                                        canReplace = !activeTab.isPagedMode && !activeTab.readOnly,
+                                        focusToken = searchFocusToken,
+                                        onFindBoundsChanged = { findBarBounds = it },
+                                        onReplaceBoundsChanged = { replaceBarBounds = it },
+                                        onFindFocusChanged = { findFocused = it },
+                                        onReplaceFocusChanged = { replaceFocused = it },
+                                        onQueryChange = vm::updateSearchQuery,
+                                        onReplacementChange = vm::updateReplacement,
+                                        onToggleCase = vm::toggleCaseSensitive,
+                                        onToggleRegex = vm::toggleRegex,
+                                        onToggleReplace = vm::toggleReplaceBar,
+                                        onPrev = {
                                             if (!activeTab.isPagedMode) controller.flush()
-                                            vm.toggleSearch()
+                                            vm.findPrev()
                                         },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Search,
-                                            contentDescription = stringResource(R.string.editor_search),
-                                            tint = if (ui.search.open) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        )
-                                    }
+                                        onNext = {
+                                            if (!activeTab.isPagedMode) controller.flush()
+                                            vm.findNext()
+                                        },
+                                        onReplaceOne = {
+                                            controller.flush()
+                                            vm.replaceCurrentMatch { start, end, repl ->
+                                                controller.replaceRange(start, end, repl)
+                                            }
+                                        },
+                                        onReplaceAll = {
+                                            controller.flush()
+                                            vm.replaceAllMatches { expected, fullText ->
+                                                controller.replaceAllTextIfUnchanged(expected, fullText)
+                                            }
+                                        },
+                                        onClose = {
+                                            hideKeyboard()
+                                            vm.closeSearch()
+                                        },
+                                    )
                                 }
                             }
-                        },
-                    )
-                    if (ui.saving) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    if (ui.search.open && activeTab != null && !activeTab.loading && activeTab.errorRes == null) {
-                        SearchReplaceBar(
-                            search = ui.search,
-                            canReplace = !activeTab.isPagedMode && !activeTab.readOnly,
-                            onQueryChange = vm::updateSearchQuery,
-                            onReplacementChange = vm::updateReplacement,
-                            onToggleCase = vm::toggleCaseSensitive,
-                            onToggleRegex = vm::toggleRegex,
-                            onToggleReplace = vm::toggleReplaceBar,
-                            onPrev = {
-                                if (!activeTab.isPagedMode) controller.flush()
-                                vm.findPrev()
-                            },
-                            onNext = {
-                                if (!activeTab.isPagedMode) controller.flush()
-                                vm.findNext()
-                            },
-                            onReplaceOne = {
-                                controller.flush()
-                                vm.replaceCurrentMatch { start, end, repl ->
-                                    controller.replaceRange(start, end, repl)
-                                }
-                            },
-                            onReplaceAll = {
-                                controller.flush()
-                                vm.replaceAllMatches { expected, fullText ->
-                                    controller.replaceAllTextIfUnchanged(expected, fullText)
-                                }
-                            },
-                            onClose = {
-                                hideKeyboard()
-                                vm.closeSearch()
-                            },
-                        )
+                        }
                     }
                 }
-            }
-        },
-        bottomBar = {
-            SymbolToolbarHost(
-                canShow = canShowSymbolBar,
-                editorFocused = editorFocused,
-                onInsert = controller::insertSymbol,
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .padding(padding)
-                .consumeWindowInsets(padding)
-                .imePadding()
-                .fillMaxSize(),
-        ) {
-            val errorRes = activeTab?.errorRes
-            when {
-                activeTab == null && ui.restoringSession -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
-                activeTab == null -> AppEmptyState(
-                    icon = AppIcons.File,
-                    title = stringResource(R.string.editor_empty),
-                    description = stringResource(R.string.editor_empty_desc),
-                    actionLabel = stringResource(R.string.editor_back_to_browser),
-                    onAction = exitEditor,
+            },
+            bottomBar = {
+                SymbolToolbarHost(
+                    canShow = canShowSymbolBar,
+                    editorFocused = editorFocused,
+                    onInsert = controller::insertSymbol,
                 )
-                activeTab.loading -> Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
-                errorRes != null -> AppEmptyState(
-                    icon = AppIcons.File,
-                    title = stringResource(errorRes),
-                    actionLabel = stringResource(R.string.editor_back_to_browser),
-                    onAction = exitEditor,
-                )
-                activeTab.isPagedMode -> PagedTextViewer(
-                    tab = activeTab,
-                    matches = if (ui.search.open && ui.search.isResultCurrent) ui.search.matches else emptyList(),
-                    activeMatchIndex = ui.search.activeMatchIndex,
-                    onPrevPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex - 1) },
-                    onNextPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex + 1) },
-                    onZoomOut = { vm.zoomPagedText(activeTab.id, -2f) },
-                    onZoomIn = { vm.zoomPagedText(activeTab.id, 2f) },
-                    onLoadFull = vm::forceLoadFullActiveTab,
-                )
-                else -> {
-                    val content = vm.bufferTextFor(activeTab.id) ?: ""
-                    val loadToken = "${activeTab.id}:${activeTab.bufferVersion}"
-                    SoraEditorView(
-                        controller = controller,
-                        tabId = activeTab.id,
-                        fileName = activeTab.name,
-                        loadToken = loadToken,
-                        text = content,
-                        initialLine = activeTab.cursorLine,
-                        initialColumn = activeTab.cursorColumn,
-                        wordWrap = activeTab.wordWrap,
-                        readOnly = activeTab.readOnly,
-                        syntaxHighlighting = activeTab.syntaxHighlighting,
-                        fontSizeSp = activeTab.fontSizeSp,
-                        searchJumpVersion = ui.search.jumpVersion,
-                        activeSearchMatch = if (ui.search.open && ui.search.isResultCurrent) {
-                            ui.search.activeMatch
-                        } else {
-                            null
-                        },
-                        onContentMutated = { canUndo, canRedo ->
-                            vm.updateDirtyAndUndoState(
-                                tabId = activeTab.id,
-                                isDirty = true,
-                                canUndo = canUndo,
-                                canRedo = canRedo,
-                            )
-                        },
-                        onUndoRedoChanged = { canUndo, canRedo ->
-                            vm.updateUndoRedoState(activeTab.id, canUndo, canRedo)
-                        },
-                        onFontSizeChanged = { sp ->
-                            vm.updateFontSize(activeTab.id, sp)
-                        },
-                        onFocusChanged = { focused ->
-                            editorFocused = focused
-                        },
-                        onFlushBuffer = { id, text, line, column, canUndo, canRedo ->
-                            vm.syncActiveBuffer(
-                                tabId = id,
-                                text = text,
-                                cursorLine = line,
-                                cursorColumn = column,
-                                isDirty = false,
-                                canUndo = canUndo,
-                                canRedo = canRedo,
-                            )
-                        },
+            },
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding()
+                    .fillMaxSize(),
+            ) {
+                val errorRes = activeTab?.errorRes
+                when {
+                    activeTab == null && ui.restoringSession -> Box(
                         modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                    activeTab == null -> AppEmptyState(
+                        icon = AppIcons.File,
+                        title = stringResource(R.string.editor_empty),
+                        description = stringResource(R.string.editor_empty_desc),
+                        actionLabel = stringResource(R.string.editor_back_to_browser),
+                        onAction = exitEditor,
                     )
-                }
-            }
-            if (ui.immersive && activeTab != null) {
-                FilledTonalIconButton(
-                    onClick = vm::exitImmersive,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                    activeTab.loading -> Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                    errorRes != null -> AppEmptyState(
+                        icon = AppIcons.File,
+                        title = stringResource(errorRes),
+                        actionLabel = stringResource(R.string.editor_back_to_browser),
+                        onAction = exitEditor,
+                    )
+                    activeTab.isPagedMode -> PagedTextViewer(
+                        tab = activeTab,
+                        matches = if (ui.search.open && ui.search.isResultCurrent) ui.search.matches else emptyList(),
+                        activeMatchIndex = ui.search.activeMatchIndex,
+                        onPrevPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex - 1) },
+                        onNextPage = { vm.loadPagedPage(activeTab.id, activeTab.pagedPageIndex + 1) },
+                        onZoomOut = { vm.zoomPagedText(activeTab.id, -2f) },
+                        onZoomIn = { vm.zoomPagedText(activeTab.id, 2f) },
+                        onLoadFull = vm::forceLoadFullActiveTab,
+                    )
+                    else -> {
+                        val content = vm.bufferTextFor(activeTab.id) ?: ""
+                        val loadToken = "${activeTab.id}:${activeTab.bufferVersion}"
+                        SoraEditorView(
+                            controller = controller,
+                            tabId = activeTab.id,
+                            fileName = activeTab.name,
+                            loadToken = loadToken,
+                            text = content,
+                            initialLine = activeTab.cursorLine,
+                            initialColumn = activeTab.cursorColumn,
+                            wordWrap = activeTab.wordWrap,
+                            readOnly = activeTab.readOnly,
+                            syntaxHighlighting = activeTab.syntaxHighlighting,
+                            fontSizeSp = activeTab.fontSizeSp,
+                            searchJumpVersion = ui.search.jumpVersion,
+                            activeSearchMatch = if (ui.search.open && ui.search.isResultCurrent) {
+                                ui.search.activeMatch
+                            } else {
+                                null
+                            },
+                            onContentMutated = { canUndo, canRedo ->
+                                vm.updateDirtyAndUndoState(
+                                    tabId = activeTab.id,
+                                    isDirty = true,
+                                    canUndo = canUndo,
+                                    canRedo = canRedo,
+                                )
+                            },
+                            onUndoRedoChanged = { canUndo, canRedo ->
+                                vm.updateUndoRedoState(activeTab.id, canUndo, canRedo)
+                            },
+                            onFontSizeChanged = { sp ->
+                                vm.updateFontSize(activeTab.id, sp)
+                            },
+                            onFocusChanged = { focused ->
+                                editorFocused = focused
+                            },
+                            onFlushBuffer = { id, text, line, column, canUndo, canRedo ->
+                                vm.syncActiveBuffer(
+                                    tabId = id,
+                                    text = text,
+                                    cursorLine = line,
+                                    cursorColumn = column,
+                                    isDirty = false,
+                                    canUndo = canUndo,
+                                    canRedo = canRedo,
+                                )
+                            },
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        .padding(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.FullscreenExit,
-                        contentDescription = stringResource(R.string.editor_exit_immersive),
-                    )
+                    }
+                }
+                if (ui.immersive && activeTab != null) {
+                    FilledTonalIconButton(
+                        onClick = vm::exitImmersive,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                            )
+                            .padding(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FullscreenExit,
+                            contentDescription = stringResource(R.string.editor_exit_immersive),
+                        )
+                    }
                 }
             }
         }
@@ -895,6 +1005,11 @@ private fun SymbolToolbar(onInsert: (String) -> Unit) {
 private fun SearchReplaceBar(
     search: SearchUiState,
     canReplace: Boolean,
+    focusToken: Int,
+    onFindBoundsChanged: (Rect?) -> Unit,
+    onReplaceBoundsChanged: (Rect?) -> Unit,
+    onFindFocusChanged: (Boolean) -> Unit,
+    onReplaceFocusChanged: (Boolean) -> Unit,
     onQueryChange: (String) -> Unit,
     onReplacementChange: (String) -> Unit,
     onToggleCase: () -> Unit,
@@ -910,6 +1025,17 @@ private fun SearchReplaceBar(
     val replaceState = rememberTextFieldState(initialText = search.replacement)
     val latestQuery by rememberUpdatedState(search.query)
     val latestReplacement by rememberUpdatedState(search.replacement)
+    val findFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(focusToken) {
+        if (focusToken > 0) {
+            findFocusRequester.requestFocus()
+            if (keyboardController != null) {
+                keyboardController.show()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         snapshotFlow { findState.text.toString() }
@@ -926,141 +1052,372 @@ private fun SearchReplaceBar(
             }
     }
 
+    val canReplaceOne = search.isResultCurrent && search.matches.isNotEmpty() && !search.searching
+    val canReplaceAll = search.query.isNotEmpty() && !search.invalidRegex && !search.searching
+    val countText = when {
+        search.invalidRegex -> ""
+        !search.isResultCurrent || search.query.isEmpty() -> ""
+        search.matches.isEmpty() -> "0"
+        search.capped -> {
+            val maxStr = stringResource(
+                R.string.editor_matches_capped,
+                EditorSearchEngine.MAX_INDEXED_MATCHES,
+            )
+            "${search.activeMatchIndex + 1}/$maxStr"
+        }
+        else -> "${search.activeMatchIndex + 1}/${search.matches.size}"
+    }
+
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                OutlinedTextField(
-                    state = findState,
-                    placeholder = { Text(stringResource(R.string.editor_find_hint)) },
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    isError = search.invalidRegex,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    onKeyboardAction = { onNext() },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(4.dp))
-                val countText = when {
-                    search.invalidRegex -> stringResource(R.string.editor_regex_invalid)
-                    !search.isResultCurrent || search.query.isEmpty() -> ""
-                    search.matches.isEmpty() -> "0"
-                    search.capped -> {
-                        val maxStr = stringResource(
-                            R.string.editor_matches_capped,
-                            EditorSearchEngine.MAX_INDEXED_MATCHES,
+                if (canReplace) {
+                    IconButton(
+                        onClick = onToggleReplace,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (search.showReplace) {
+                                Icons.Filled.KeyboardArrowDown
+                            } else {
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight
+                            },
+                            contentDescription = stringResource(R.string.editor_replace_toggle),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
                         )
-                        "${search.activeMatchIndex + 1}/$maxStr"
                     }
-                    else -> "${search.activeMatchIndex + 1}/${search.matches.size}"
                 }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = if (search.invalidRegex) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .onGloballyPositioned { onFindBoundsChanged(it.boundsInRoot()) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        BasicTextField(
+                            state = findState,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            onKeyboardAction = { onNext() },
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            decorator = { innerTextField ->
+                                Box(
+                                    contentAlignment = Alignment.CenterStart,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 38.dp),
+                                ) {
+                                    if (findState.text.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.editor_find_hint),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(findFocusRequester)
+                                .onFocusChanged { onFindFocusChanged(it.hasFocus) },
+                        )
+                        if (findState.text.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    findState.clearText()
+                                    onQueryChange("")
+                                },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.search_clear_query),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        InlineToggleChip(
+                            label = "Aa",
+                            selected = search.caseSensitive,
+                            contentDescription = stringResource(R.string.editor_case_sensitive),
+                            onClick = onToggleCase,
+                        )
+                        InlineToggleChip(
+                            label = ".*",
+                            selected = search.useRegex,
+                            contentDescription = stringResource(R.string.editor_regex),
+                            onClick = onToggleRegex,
+                        )
+                    }
+                }
+
                 if (countText.isNotEmpty()) {
                     Text(
                         text = countText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (search.invalidRegex) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (search.matches.isEmpty()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 2.dp),
                     )
                 }
+
                 IconButton(
                     onClick = onPrev,
                     enabled = search.query.isNotEmpty() && !search.searching,
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowUp,
                         contentDescription = stringResource(R.string.editor_find_prev),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 IconButton(
                     onClick = onNext,
                     enabled = search.query.isNotEmpty() && !search.searching,
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.editor_find_next),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = onClose) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(34.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = stringResource(R.string.editor_search_close),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+
+            if (search.invalidRegex) {
+                Text(
+                    text = stringResource(R.string.editor_regex_invalid),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(
+                        start = if (canReplace) 44.dp else 12.dp,
+                        end = 12.dp,
+                    ),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = canReplace && search.showReplace,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
             ) {
-                val caseDesc = stringResource(R.string.editor_case_sensitive)
-                FilterChip(
-                    selected = search.caseSensitive,
-                    onClick = onToggleCase,
-                    label = { Text("Aa") },
-                    modifier = Modifier.semantics { contentDescription = caseDesc },
-                )
-                val regexDesc = stringResource(R.string.editor_regex)
-                FilterChip(
-                    selected = search.useRegex,
-                    onClick = onToggleRegex,
-                    label = { Text(".*") },
-                    modifier = Modifier.semantics { contentDescription = regexDesc },
-                )
-                if (canReplace) {
-                    val replaceToggleDesc = stringResource(R.string.editor_replace_toggle)
-                    FilterChip(
-                        selected = search.showReplace,
-                        onClick = onToggleReplace,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        label = { Text(stringResource(R.string.editor_replace_one)) },
-                        modifier = Modifier.semantics { contentDescription = replaceToggleDesc },
-                    )
+                DisposableEffect(Unit) {
+                    onDispose {
+                        onReplaceFocusChanged(false)
+                        onReplaceBoundsChanged(null)
+                    }
                 }
-            }
-            if (canReplace && search.showReplace) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    OutlinedTextField(
-                        state = replaceState,
-                        placeholder = { Text(stringResource(R.string.editor_replace_hint)) },
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(
+                    Spacer(Modifier.width(34.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 38.dp)
+                            .onGloballyPositioned { onReplaceBoundsChanged(it.boundsInRoot()) },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = 12.dp,
+                                    end = if (replaceState.text.isNotEmpty()) 4.dp else 12.dp,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicTextField(
+                                state = replaceState,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                onKeyboardAction = {
+                                    if (canReplaceOne) onReplaceOne()
+                                },
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                decorator = { innerTextField ->
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 38.dp),
+                                    ) {
+                                        if (replaceState.text.isEmpty()) {
+                                            Text(
+                                                text = stringResource(R.string.editor_replace_hint),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onFocusChanged { onReplaceFocusChanged(it.hasFocus) },
+                            )
+                            if (replaceState.text.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        replaceState.clearText()
+                                        onReplacementChange("")
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = stringResource(R.string.search_clear_query),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    CompactBarAction(
+                        label = stringResource(R.string.editor_replace_one),
+                        enabled = canReplaceOne,
                         onClick = onReplaceOne,
-                        enabled = search.isResultCurrent && search.matches.isNotEmpty() && !search.searching,
-                    ) {
-                        Text(stringResource(R.string.editor_replace_one))
-                    }
-                    TextButton(
+                    )
+                    CompactBarAction(
+                        label = stringResource(R.string.editor_replace_all),
+                        enabled = canReplaceAll,
                         onClick = onReplaceAll,
-                        enabled = search.query.isNotEmpty() && !search.invalidRegex && !search.searching,
-                    ) {
-                        Text(stringResource(R.string.editor_replace_all))
-                    }
+                    )
                 }
             }
         }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun InlineToggleChip(
+    label: String,
+    selected: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Checkbox, onClick = onClick)
+            .heightIn(min = 28.dp)
+            .defaultMinSize(minWidth = 28.dp)
+            .semantics {
+                this.contentDescription = contentDescription
+                this.selected = selected
+            },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = label,
+                fontFamily = JetBrainsMonoFamily,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactBarAction(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 38.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                },
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 @Composable
