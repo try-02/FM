@@ -12,6 +12,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +88,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -101,11 +104,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -160,6 +171,7 @@ fun SearchScreen(
     val ui by vm.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val locale = LocalLocale.current.platformLocale
     val scope = rememberCoroutineScope()
 
@@ -173,6 +185,15 @@ fun SearchScreen(
     var contentFocusToken by remember { mutableIntStateOf(0) }
     val contentFocusRequester = remember { FocusRequester() }
 
+    val showContentBar = ui.contentBarVisible || ui.contentQuery.isNotEmpty()
+    var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var nameBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var contentBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var nameFocused by remember { mutableStateOf(false) }
+    var contentFocused by remember { mutableStateOf(false) }
+    val latestAnySearchFocused by rememberUpdatedState(nameFocused || contentFocused)
+    val latestShowContentBar by rememberUpdatedState(showContentBar)
+
     LaunchedEffect(Unit) {
         snapshotFlow { nameState.text.toString() }
             .distinctUntilChanged()
@@ -184,8 +205,13 @@ fun SearchScreen(
             .collect { q -> if (q != latestContent) vm.updateContentQuery(q) }
     }
 
-    val runSearch = {
+    val clearSearchFocus = {
         focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    val runSearch = {
+        clearSearchFocus()
         vm.startSearch(locale)
     }
 
@@ -210,84 +236,254 @@ fun SearchScreen(
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
 
     val atRootScope = ui.scopeDir.absolutePath == FileRepository.storageRoot.absolutePath
-    val showContentBar = ui.contentBarVisible || ui.contentQuery.isNotEmpty()
     val activeFilters = ui.activeFilterCount
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = bottomAndHorizontalInsets,
-        topBar = {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(topInsets),
-                ) {
-                    Row(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootCoords = it }
+            .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    if (!latestAnySearchFocused) return@awaitEachGesture
+
+                    val downRootPos = rootCoords?.localToRoot(down.position) ?: down.position
+                    val insideName = nameBarBounds?.contains(downRootPos) == true
+                    val insideContent = latestShowContentBar &&
+                        (contentBarBounds?.contains(downRootPos) == true)
+                    if (insideName || insideContent) return@awaitEachGesture
+
+                    var cancelled = false
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Final)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if ((change.position - down.position).getDistance() > touchSlop) {
+                            cancelled = true
+                            break
+                        }
+                        if (!change.pressed) {
+                            break
+                        }
+                    }
+                    if (!cancelled) {
+                        clearSearchFocus()
+                    }
+                }
+            },
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = bottomAndHorizontalInsets,
+            topBar = {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .windowInsetsPadding(topInsets),
                     ) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.back),
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.back),
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(28.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 46.dp)
+                                    .onGloballyPositioned { nameBarBounds = it.boundsInRoot() },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BasicTextField(
+                                        state = nameState,
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        lineLimits = TextFieldLineLimits.SingleLine,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        onKeyboardAction = { runSearch() },
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        decorator = { innerTextField ->
+                                            Box(
+                                                contentAlignment = Alignment.CenterStart,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 44.dp),
+                                            ) {
+                                                if (nameState.text.isEmpty()) {
+                                                    Text(
+                                                        text = stringResource(R.string.search_name_hint),
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                innerTextField()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .onFocusChanged { nameFocused = it.hasFocus },
+                                    )
+                                    if (nameState.text.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
+                                                nameState.clearText()
+                                                vm.updateNameQuery("")
+                                                vm.refreshOrClearAfterChipChange(locale)
+                                            },
+                                            modifier = Modifier.size(40.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = stringResource(R.string.search_clear_query),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (ui.searching) {
+                                FilledTonalIconButton(
+                                    onClick = vm::stopSearch,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                    ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Stop,
+                                        contentDescription = stringResource(R.string.search_stop),
+                                    )
+                                }
+                            } else if (ui.canSearch) {
+                                FilledIconButton(onClick = runSearch) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = stringResource(R.string.search_start),
+                                    )
+                                }
+                            } else {
+                                FilledTonalIconButton(
+                                    onClick = runSearch,
+                                    enabled = false,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = stringResource(R.string.search_start),
+                                    )
+                                }
+                            }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 46.dp),
+                        AnimatedVisibility(
+                            visible = showContentBar,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
                         ) {
-                            Row(
+                            DisposableEffect(Unit) {
+                                onDispose {
+                                    contentFocused = false
+                                    contentBarBounds = null
+                                }
+                            }
+                            LaunchedEffect(contentFocusToken) {
+                                if (contentFocusToken > 0) {
+                                    contentFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .heightIn(min = 42.dp)
+                                    .onGloballyPositioned { contentBarBounds = it.boundsInRoot() },
                             ) {
-                                BasicTextField(
-                                    state = nameState,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    lineLimits = TextFieldLineLimits.SingleLine,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    onKeyboardAction = { runSearch() },
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    decorator = { innerTextField ->
-                                        Box(
-                                            contentAlignment = Alignment.CenterStart,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 44.dp),
-                                        ) {
-                                            if (nameState.text.isEmpty()) {
-                                                Text(
-                                                    text = stringResource(R.string.search_name_hint),
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    BasicTextField(
+                                        state = contentState,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        lineLimits = TextFieldLineLimits.MultiLine(
+                                            minHeightInLines = 1,
+                                            maxHeightInLines = 4,
+                                        ),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        decorator = { innerTextField ->
+                                            Box(
+                                                contentAlignment = Alignment.CenterStart,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 40.dp)
+                                                    .padding(vertical = 8.dp),
+                                            ) {
+                                                if (contentState.text.isEmpty()) {
+                                                    Text(
+                                                        text = stringResource(R.string.search_content_hint),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                innerTextField()
                                             }
-                                            innerTextField()
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (nameState.text.isNotEmpty()) {
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .focusRequester(contentFocusRequester)
+                                            .onFocusChanged { contentFocused = it.hasFocus },
+                                    )
                                     IconButton(
                                         onClick = {
-                                            nameState.clearText()
-                                            vm.updateNameQuery("")
-                                            vm.refreshOrClearAfterChipChange(locale)
+                                            if (contentState.text.isNotEmpty()) {
+                                                contentState.clearText()
+                                                vm.updateContentQuery("")
+                                                vm.refreshOrClearAfterChipChange(locale)
+                                            } else {
+                                                clearSearchFocus()
+                                                vm.setContentBarVisible(false)
+                                            }
                                         },
-                                        modifier = Modifier.size(40.dp),
+                                        modifier = Modifier.size(38.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Close,
@@ -299,462 +495,344 @@ fun SearchScreen(
                             }
                         }
 
-                        if (ui.searching) {
-                            FilledTonalIconButton(
-                                onClick = vm::stopSearch,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                ),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Stop,
-                                    contentDescription = stringResource(R.string.search_stop),
-                                )
-                            }
-                        } else if (ui.canSearch) {
-                            FilledIconButton(onClick = runSearch) {
-                                Icon(
-                                    imageVector = Icons.Filled.Search,
-                                    contentDescription = stringResource(R.string.search_start),
-                                )
-                            }
-                        } else {
-                            FilledTonalIconButton(
-                                onClick = runSearch,
-                                enabled = false,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Search,
-                                    contentDescription = stringResource(R.string.search_start),
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = showContentBar,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
-                    ) {
-                        LaunchedEffect(contentFocusToken) {
-                            if (contentFocusToken > 0) {
-                                contentFocusRequester.requestFocus()
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                                .heightIn(min = 42.dp),
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Description,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                BasicTextField(
-                                    state = contentState,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    lineLimits = TextFieldLineLimits.MultiLine(
-                                        minHeightInLines = 1,
-                                        maxHeightInLines = 4,
-                                    ),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    decorator = { innerTextField ->
-                                        Box(
-                                            contentAlignment = Alignment.CenterStart,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 40.dp)
-                                                .padding(vertical = 8.dp),
-                                        ) {
-                                            if (contentState.text.isEmpty()) {
-                                                Text(
-                                                    text = stringResource(R.string.search_content_hint),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            innerTextField()
-                                        }
+                            Box {
+                                val usingCurrentFolder = !atRootScope && !ui.useInternalRoot
+                                FilterChip(
+                                    selected = usingCurrentFolder,
+                                    onClick = { if (!atRootScope) scopeMenuOpen = true },
+                                    shape = RoundedCornerShape(50),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (usingCurrentFolder) AppIcons.Folder else Icons.Filled.Home,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .focusRequester(contentFocusRequester),
-                                )
-                                IconButton(
-                                    onClick = {
-                                        if (contentState.text.isNotEmpty()) {
-                                            contentState.clearText()
-                                            vm.updateContentQuery("")
-                                            vm.refreshOrClearAfterChipChange(locale)
-                                        } else {
-                                            vm.setContentBarVisible(false)
-                                        }
+                                    label = {
+                                        Text(
+                                            text = if (usingCurrentFolder) {
+                                                ui.scopeDir.name.ifEmpty {
+                                                    stringResource(R.string.search_scope_current)
+                                                }
+                                            } else {
+                                                stringResource(R.string.search_scope_internal)
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 148.dp),
+                                        )
                                     },
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = stringResource(R.string.search_clear_query),
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    trailingIcon = if (!atRootScope) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Filled.ArrowDropDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                )
+                                if (!atRootScope) {
+                                    DropdownMenu(
+                                        expanded = scopeMenuOpen,
+                                        onDismissRequest = { scopeMenuOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(stringResource(R.string.search_scope_current))
+                                                    Text(
+                                                        text = ui.scopeDir.name,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            },
+                                            leadingIcon = { Icon(AppIcons.Folder, contentDescription = null) },
+                                            trailingIcon = if (!ui.useInternalRoot) {
+                                                { Icon(Icons.Filled.Check, contentDescription = null) }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                scopeMenuOpen = false
+                                                vm.setUseInternalRoot(false)
+                                                vm.refreshOrClearAfterChipChange(locale)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.search_scope_internal)) },
+                                            leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                                            trailingIcon = if (ui.useInternalRoot) {
+                                                { Icon(Icons.Filled.Check, contentDescription = null) }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                scopeMenuOpen = false
+                                                vm.setUseInternalRoot(true)
+                                                vm.refreshOrClearAfterChipChange(locale)
+                                            },
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box {
-                            val usingCurrentFolder = !atRootScope && !ui.useInternalRoot
+
                             FilterChip(
-                                selected = usingCurrentFolder,
-                                onClick = { if (!atRootScope) scopeMenuOpen = true },
+                                selected = showContentBar,
+                                onClick = {
+                                    if (showContentBar) {
+                                        clearSearchFocus()
+                                        contentState.clearText()
+                                        vm.updateContentQuery("")
+                                        vm.setContentBarVisible(false)
+                                        vm.refreshOrClearAfterChipChange(locale)
+                                    } else {
+                                        openContentBar()
+                                    }
+                                },
                                 shape = RoundedCornerShape(50),
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (usingCurrentFolder) AppIcons.Folder else Icons.Filled.Home,
+                                        imageVector = if (ui.contentQuery.isNotEmpty()) {
+                                            Icons.Filled.Check
+                                        } else {
+                                            Icons.Filled.Description
+                                        },
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 },
                                 label = {
                                     Text(
-                                        text = if (usingCurrentFolder) {
-                                            ui.scopeDir.name.ifEmpty {
-                                                stringResource(R.string.search_scope_current)
-                                            }
-                                        } else {
-                                            stringResource(R.string.search_scope_internal)
-                                        },
+                                        text = stringResource(R.string.search_content_chip),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 148.dp),
                                     )
                                 },
-                                trailingIcon = if (!atRootScope) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.ArrowDropDown,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
                             )
-                            if (!atRootScope) {
-                                DropdownMenu(
-                                    expanded = scopeMenuOpen,
-                                    onDismissRequest = { scopeMenuOpen = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(stringResource(R.string.search_scope_current))
+
+                            FilterChip(
+                                selected = activeFilters > 0,
+                                onClick = {
+                                    clearSearchFocus()
+                                    filterSheetOpen = true
+                                },
+                                shape = RoundedCornerShape(50),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.FilterList,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.search_filters),
+                                            maxLines = 1,
+                                        )
+                                        if (activeFilters > 0) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            ) {
                                                 Text(
-                                                    text = ui.scopeDir.name,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                                    text = activeFilters.toString(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                                 )
                                             }
-                                        },
-                                        leadingIcon = { Icon(AppIcons.Folder, contentDescription = null) },
-                                        trailingIcon = if (!ui.useInternalRoot) {
-                                            { Icon(Icons.Filled.Check, contentDescription = null) }
-                                        } else {
-                                            null
-                                        },
-                                        onClick = {
-                                            scopeMenuOpen = false
-                                            vm.setUseInternalRoot(false)
-                                            vm.refreshOrClearAfterChipChange(locale)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.search_scope_internal)) },
-                                        leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                                        trailingIcon = if (ui.useInternalRoot) {
-                                            { Icon(Icons.Filled.Check, contentDescription = null) }
-                                        } else {
-                                            null
-                                        },
-                                        onClick = {
-                                            scopeMenuOpen = false
-                                            vm.setUseInternalRoot(true)
-                                            vm.refreshOrClearAfterChipChange(locale)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        FilterChip(
-                            selected = showContentBar,
-                            onClick = {
-                                if (showContentBar) {
-                                    contentState.clearText()
-                                    vm.updateContentQuery("")
-                                    vm.setContentBarVisible(false)
-                                    vm.refreshOrClearAfterChipChange(locale)
-                                } else {
-                                    openContentBar()
-                                }
-                            },
-                            shape = RoundedCornerShape(50),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (ui.contentQuery.isNotEmpty()) {
-                                        Icons.Filled.Check
-                                    } else {
-                                        Icons.Filled.Description
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.search_content_chip),
-                                    maxLines = 1,
-                                )
-                            },
-                        )
-
-                        FilterChip(
-                            selected = activeFilters > 0,
-                            onClick = {
-                                focusManager.clearFocus()
-                                filterSheetOpen = true
-                            },
-                            shape = RoundedCornerShape(50),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.FilterList,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            label = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.search_filters),
-                                        maxLines = 1,
-                                    )
-                                    if (activeFilters > 0) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        ) {
-                                            Text(
-                                                text = activeFilters.toString(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                            )
                                         }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
 
-                        if (ui.nameMode != NameMatchMode.CONTAINS) {
-                            ActiveRemovableChip(
-                                label = stringResource(
-                                    if (ui.nameMode == NameMatchMode.GLOB) {
-                                        R.string.search_mode_glob_short
-                                    } else {
-                                        R.string.search_mode_regex
+                            if (ui.nameMode != NameMatchMode.CONTAINS) {
+                                ActiveRemovableChip(
+                                    label = stringResource(
+                                        if (ui.nameMode == NameMatchMode.GLOB) {
+                                            R.string.search_mode_glob_short
+                                        } else {
+                                            R.string.search_mode_regex
+                                        },
+                                    ),
+                                    onRemove = {
+                                        vm.setNameMode(NameMatchMode.CONTAINS)
+                                        vm.refreshOrClearAfterChipChange(locale)
                                     },
-                                ),
-                                onRemove = {
-                                    vm.setNameMode(NameMatchMode.CONTAINS)
-                                    vm.refreshOrClearAfterChipChange(locale)
-                                },
-                            )
-                        }
+                                )
+                            }
 
-                        if (ui.caseSensitive) {
-                            ActiveRemovableChip(
-                                label = stringResource(R.string.search_case_chip),
-                                onRemove = {
-                                    vm.toggleCaseSensitive()
-                                    vm.refreshOrClearAfterChipChange(locale)
-                                },
-                            )
-                        }
-
-                        if (ui.typeFilter != SearchTypeFilter.ALL) {
-                            ActiveRemovableChip(
-                                label = stringResource(
-                                    if (ui.typeFilter == SearchTypeFilter.FILES_ONLY) {
-                                        R.string.search_type_files
-                                    } else {
-                                        R.string.search_type_dirs
+                            if (ui.caseSensitive) {
+                                ActiveRemovableChip(
+                                    label = stringResource(R.string.search_case_chip),
+                                    onRemove = {
+                                        vm.toggleCaseSensitive()
+                                        vm.refreshOrClearAfterChipChange(locale)
                                     },
-                                ),
-                                onRemove = {
-                                    vm.setTypeFilter(SearchTypeFilter.ALL)
-                                    vm.refreshOrClearAfterChipChange(locale)
-                                },
-                            )
+                                )
+                            }
+
+                            if (ui.typeFilter != SearchTypeFilter.ALL) {
+                                ActiveRemovableChip(
+                                    label = stringResource(
+                                        if (ui.typeFilter == SearchTypeFilter.FILES_ONLY) {
+                                            R.string.search_type_files
+                                        } else {
+                                            R.string.search_type_dirs
+                                        },
+                                    ),
+                                    onRemove = {
+                                        vm.setTypeFilter(SearchTypeFilter.ALL)
+                                        vm.refreshOrClearAfterChipChange(locale)
+                                    },
+                                )
+                            }
+
+                            if (ui.minSizeKbInput.isNotBlank() || ui.maxSizeKbInput.isNotBlank()) {
+                                ActiveRemovableChip(
+                                    label = formatSizeChipLabel(ui.minSizeKbInput, ui.maxSizeKbInput),
+                                    onRemove = {
+                                        vm.clearSizeFilter()
+                                        vm.refreshOrClearAfterChipChange(locale)
+                                    },
+                                )
+                            }
+
+                            if (ui.includeHidden != ui.defaultIncludeHidden) {
+                                ActiveRemovableChip(
+                                    label = stringResource(R.string.search_hidden_chip),
+                                    onRemove = {
+                                        vm.resetIncludeHiddenToDefault()
+                                        vm.refreshOrClearAfterChipChange(locale)
+                                    },
+                                )
+                            }
                         }
 
-                        if (ui.minSizeKbInput.isNotBlank() || ui.maxSizeKbInput.isNotBlank()) {
-                            ActiveRemovableChip(
-                                label = formatSizeChipLabel(ui.minSizeKbInput, ui.maxSizeKbInput),
-                                onRemove = {
-                                    vm.clearSizeFilter()
-                                    vm.refreshOrClearAfterChipChange(locale)
-                                },
-                            )
-                        }
-
-                        if (ui.includeHidden != ui.defaultIncludeHidden) {
-                            ActiveRemovableChip(
-                                label = stringResource(R.string.search_hidden_chip),
-                                onRemove = {
-                                    vm.resetIncludeHiddenToDefault()
-                                    vm.refreshOrClearAfterChipChange(locale)
-                                },
-                            )
-                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-            }
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .consumeWindowInsets(padding)
-                .imePadding()
-                .fillMaxSize(),
-        ) {
-            if (ui.searching) {
-                SearchProgressSlot(vm = vm, onStop = vm::stopSearch)
-            } else if (ui.hasSearched && !ui.invalidRegex && !ui.invalidSize) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = pluralStringResource(
-                            R.plurals.search_result_count,
-                            ui.resultCount,
-                            ui.resultCount,
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (ui.capped) {
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding()
+                    .fillMaxSize(),
+            ) {
+                if (ui.searching) {
+                    SearchProgressSlot(vm = vm, onStop = vm::stopSearch)
+                } else if (ui.hasSearched && !ui.invalidRegex && !ui.invalidSize) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
                             text = pluralStringResource(
-                                R.plurals.search_result_capped,
-                                FileSearchRepository.MAX_RESULTS,
-                                FileSearchRepository.MAX_RESULTS,
+                                R.plurals.search_result_count,
+                                ui.resultCount,
+                                ui.resultCount,
                             ),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (ui.capped) {
+                            Text(
+                                text = pluralStringResource(
+                                    R.plurals.search_result_capped,
+                                    FileSearchRepository.MAX_RESULTS,
+                                    FileSearchRepository.MAX_RESULTS,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
-            }
 
-            when {
-                ui.invalidRegex -> AppEmptyState(
-                    icon = Icons.Filled.Search,
-                    title = stringResource(R.string.search_invalid_regex),
-                    actionLabel = stringResource(R.string.search_filters),
-                    onAction = { filterSheetOpen = true },
-                )
-                ui.invalidSize -> AppEmptyState(
-                    icon = Icons.Filled.FilterList,
-                    title = stringResource(R.string.search_invalid_size),
-                    actionLabel = stringResource(R.string.search_filters),
-                    onAction = { filterSheetOpen = true },
-                )
-                !ui.hasSearched -> AppEmptyState(
-                    icon = Icons.Filled.Search,
-                    title = stringResource(R.string.search_title),
-                    description = stringResource(R.string.search_idle),
-                    actionLabel = if (!showContentBar) {
-                        stringResource(R.string.search_action_search_content)
-                    } else {
-                        null
-                    },
-                    onAction = if (!showContentBar) openContentBar else null,
-                )
-                !ui.searching && ui.resultCount == 0 -> {
-                    val canExpandToInternal = !atRootScope && !ui.useInternalRoot
-                    AppEmptyState(
+                when {
+                    ui.invalidRegex -> AppEmptyState(
                         icon = Icons.Filled.Search,
-                        title = stringResource(R.string.search_empty),
-                        actionLabel = when {
-                            canExpandToInternal -> stringResource(R.string.search_empty_expand_root)
-                            activeFilters > 0 -> stringResource(R.string.search_clear_filters)
-                            else -> null
+                        title = stringResource(R.string.search_invalid_regex),
+                        actionLabel = stringResource(R.string.search_filters),
+                        onAction = { filterSheetOpen = true },
+                    )
+                    ui.invalidSize -> AppEmptyState(
+                        icon = Icons.Filled.FilterList,
+                        title = stringResource(R.string.search_invalid_size),
+                        actionLabel = stringResource(R.string.search_filters),
+                        onAction = { filterSheetOpen = true },
+                    )
+                    !ui.hasSearched -> AppEmptyState(
+                        icon = Icons.Filled.Search,
+                        title = stringResource(R.string.search_title),
+                        description = stringResource(R.string.search_idle),
+                        actionLabel = if (!showContentBar) {
+                            stringResource(R.string.search_action_search_content)
+                        } else {
+                            null
                         },
-                        onAction = when {
-                            canExpandToInternal -> {
-                                {
-                                    vm.setUseInternalRoot(true)
-                                    vm.startSearch(locale)
+                        onAction = if (!showContentBar) openContentBar else null,
+                    )
+                    !ui.searching && ui.resultCount == 0 -> {
+                        val canExpandToInternal = !atRootScope && !ui.useInternalRoot
+                        AppEmptyState(
+                            icon = Icons.Filled.Search,
+                            title = stringResource(R.string.search_empty),
+                            actionLabel = when {
+                                canExpandToInternal -> stringResource(R.string.search_empty_expand_root)
+                                activeFilters > 0 -> stringResource(R.string.search_clear_filters)
+                                else -> null
+                            },
+                            onAction = when {
+                                canExpandToInternal -> {
+                                    {
+                                        vm.setUseInternalRoot(true)
+                                        vm.startSearch(locale)
+                                    }
                                 }
-                            }
-                            activeFilters > 0 -> {
-                                {
-                                    vm.clearSheetFilters()
-                                    vm.refreshOrClearAfterChipChange(locale)
+                                activeFilters > 0 -> {
+                                    {
+                                        vm.clearSheetFilters()
+                                        vm.refreshOrClearAfterChipChange(locale)
+                                    }
                                 }
-                            }
-                            else -> null
+                                else -> null
+                            },
+                        )
+                    }
+                    else -> SearchResultsList(
+                        vm = vm,
+                        onOpenFolder = onOpenFolder,
+                        onOpenFileInEditor = onOpenFileInEditor,
+                        onOpenFileInHex = onOpenFileInHex,
+                        onOpenFileInArchive = onOpenFileInArchive,
+                        onOpenExternal = { file ->
+                            scope.launch { openSearchItemWithSystem(context, file) }
                         },
                     )
                 }
-                else -> SearchResultsList(
-                    vm = vm,
-                    onOpenFolder = onOpenFolder,
-                    onOpenFileInEditor = onOpenFileInEditor,
-                    onOpenFileInHex = onOpenFileInHex,
-                    onOpenFileInArchive = onOpenFileInArchive,
-                    onOpenExternal = { file ->
-                        scope.launch { openSearchItemWithSystem(context, file) }
-                    },
-                )
             }
         }
     }
