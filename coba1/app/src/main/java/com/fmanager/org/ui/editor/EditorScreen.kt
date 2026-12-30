@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -64,7 +63,6 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -652,21 +650,22 @@ fun EditorScreen(
                         )
                     }
                 }
-                if (ui.immersive && activeTab != null) {
-                    FilledTonalIconButton(
-                        onClick = vm::exitImmersive,
+                if (activeTab != null && !activeTab.loading && activeTab.errorRes == null) {
+                    EditorFloatingActions(
+                        immersive = ui.immersive,
+                        onExitImmersive = vm::exitImmersive,
+                        onCloseTab = {
+                            if (!activeTab.isPagedMode) controller.flush()
+                            hideKeyboard()
+                            vm.requestCloseTab(activeTab.id, returnToBrowser = true)
+                        },
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .windowInsetsPadding(
-                                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                            )
-                            .padding(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.FullscreenExit,
-                            contentDescription = stringResource(R.string.editor_exit_immersive),
-                        )
-                    }
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                end = 16.dp,
+                                bottom = if (activeTab.isPagedMode) 68.dp else 14.dp,
+                            ),
+                    )
                 }
             }
         }
@@ -687,7 +686,7 @@ fun EditorScreen(
                 if (tabId == activeTab.id) {
                     controller.flush()
                 }
-                vm.requestCloseTab(tabId)
+                vm.requestCloseTab(tabId, returnToBrowser = (tabId == activeTab.id))
             },
             onToggleWordWrap = vm::toggleWordWrapActiveTab,
             onToggleSyntax = vm::toggleSyntaxHighlightingActiveTab,
@@ -697,6 +696,77 @@ fun EditorScreen(
             onToggleImmersive = vm::toggleImmersive,
             onDismiss = { menuSheetOpen = false },
         )
+    }
+}
+
+@Composable
+private fun EditorFloatingActions(
+    immersive: Boolean,
+    onExitImmersive: () -> Unit,
+    onCloseTab: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (immersive) {
+            Surface(
+                onClick = onExitImmersive,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
+                modifier = Modifier.heightIn(min = 40.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FullscreenExit,
+                        contentDescription = stringResource(R.string.editor_exit_immersive),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.editor_exit_immersive_short),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Surface(
+            onClick = onCloseTab,
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 3.dp,
+            shadowElevation = 4.dp,
+            modifier = Modifier.heightIn(min = 40.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.editor_exit_tab),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

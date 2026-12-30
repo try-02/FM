@@ -286,6 +286,9 @@
     </plurals>
     <string name="exit_save_session">Save session &amp; close</string>
     <string name="exit_without_saving">Close without saving</string>
+    <string name="editor_exit_tab">Close</string>
+    <string name="editor_exit_immersive_short">Normal</string>
+    <string name="editor_drawer_empty">No open tabs</string>
     <!-- Hex Viewer -->
     <string name="hex_title">Hex Viewer</string>
     <string name="hex_subtitle_info">%1$s • %2$d B/row • %3$dsp</string>

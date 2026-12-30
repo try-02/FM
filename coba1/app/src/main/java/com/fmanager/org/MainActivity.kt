@@ -170,7 +170,6 @@ private fun AppRoot(container: AppContainer) {
 
         val editorUi by editorVm.ui.collectAsStateWithLifecycle()
         val resumeSummary by editorVm.resumeSummary.collectAsStateWithLifecycle()
-        val hasDirtyEditorTabs = remember(editorUi.tabs) { editorUi.tabs.any { it.isDirty } }
         val editorSnackbar = remember { SnackbarHostState() }
 
         LaunchedEffect(Unit) {
@@ -190,6 +189,14 @@ private fun AppRoot(container: AppContainer) {
                 }
             }
         }
+        
+        LaunchedEffect(Unit) {
+            editorVm.navigateBackToBrowser.collect {
+                if (screen == Screen.EDITOR) {
+                    screen = Screen.BROWSER
+                }
+            }
+        }
 
         BackHandler(enabled = editorUi.saving && screen == Screen.BROWSER) {
         }
@@ -200,14 +207,18 @@ private fun AppRoot(container: AppContainer) {
         when (screen) {
             Screen.BROWSER -> BrowserScreen(
                 vm = browserVm,
-                openEditorTabCount = editorUi.tabs.size,
-                hasDirtyEditorTabs = hasDirtyEditorTabs,
+                editorTabs = editorUi.tabs,
+                activeEditorTabIndex = editorUi.activeTabIndex,
                 resumeSummary = resumeSummary,
                 onOpenSearch = { currentDir ->
                     searchVm.prepareForFolder(currentDir)
                     screen = Screen.SEARCH
                 },
                 onOpenEditor = { screen = Screen.EDITOR },
+                onOpenEditorTab = { index ->
+                    editorVm.selectTab(index)
+                    screen = Screen.EDITOR
+                },
                 onOpenFileInEditor = { file ->
                     editorVm.openFile(file) { screen = Screen.EDITOR }
                 },
@@ -294,15 +305,19 @@ private fun AppRoot(container: AppContainer) {
                     hexVm.openFile(file)
                     screen = Screen.HEX
                 },
-                onCloseTabSave = editorVm::confirmCloseTabSave,
-                onCloseTabDiscard = editorVm::confirmCloseTabDiscard,
+                onCloseTabSave = { tabId, returnToBrowser ->
+                    editorVm.confirmCloseTabSave(tabId, returnToBrowser)
+                },
+                onCloseTabDiscard = { tabId, returnToBrowser ->
+                    editorVm.confirmCloseTabDiscard(tabId, returnToBrowser)
+                },
                 onConfirmArchiveUpdate = { req ->
                     archiveVm.updateArchiveEntry(
                         origin = req.origin,
                         tempFile = req.tempFile,
                         onStarted = editorVm::markArchiveUpdateStarted,
                         onSuccess = {
-                            editorVm.markArchiveUpdateSuccess(req.tabId, req.closeAfter)
+                            editorVm.markArchiveUpdateSuccess(req.tabId, req.closeAfter, req.returnToBrowser)
                             browserVm.load()
                         },
                         onPasswordRequired = { wrong, corrupt ->
@@ -315,6 +330,7 @@ private fun AppRoot(container: AppContainer) {
                                 exitAfter = false,
                                 wrongPassword = wrong,
                                 mayBeCorrupt = corrupt,
+                                returnToBrowser = req.returnToBrowser,
                             )
                         },
                         onBusy = editorVm::markArchiveUpdateBusy,
@@ -329,7 +345,7 @@ private fun AppRoot(container: AppContainer) {
                         passwordOverride = pwChars,
                         onStarted = editorVm::markArchiveUpdateStarted,
                         onSuccess = {
-                            editorVm.markArchiveUpdateSuccess(req.tabId, req.closeAfter)
+                            editorVm.markArchiveUpdateSuccess(req.tabId, req.closeAfter, req.returnToBrowser)
                             browserVm.load()
                             if (req.exitAfter) {
                                 runExitSave()
@@ -396,7 +412,7 @@ private fun EditorPromptDialog(
     onCloseTabDiscard: (String) -> Unit,
     onConfirmArchiveUpdate: (EditorPrompt.UpdateArchiveConfirm) -> Unit,
     onConfirmArchiveUpdatePassword: (EditorPrompt.ArchiveUpdatePasswordConfirm, String) -> Unit,
-    onConfirmArchiveTempOnly: (String, Boolean) -> Unit,
+    onConfirmArchiveTempOnly: (String, Boolean, Boolean) -> Unit,
     onExitSaveAndClose: () -> Unit,
     onExitDiscardAndClose: () -> Unit,
     onDismiss: () -> Unit,
@@ -469,7 +485,7 @@ private fun EditorPromptDialog(
                 Text(stringResource(R.string.editor_unsaved_tab_text, prompt.fileName))
             },
             confirmButton = {
-                TextButton(onClick = { onCloseTabSave(prompt.tabId) }) {
+                TextButton(onClick = { onCloseTabSave(prompt.tabId, prompt.returnToBrowser) }) {
                     Text(stringResource(R.string.editor_save_and_close))
                 }
             },
@@ -478,7 +494,7 @@ private fun EditorPromptDialog(
                     cancelLabel = stringResource(R.string.action_cancel),
                     discardLabel = stringResource(R.string.editor_discard_and_close),
                     onCancel = onDismiss,
-                    onDiscard = { onCloseTabDiscard(prompt.tabId) },
+                    onDiscard = { onCloseTabDiscard(prompt.tabId, prompt.returnToBrowser) },
                 )
             },
         )
@@ -513,7 +529,7 @@ private fun EditorPromptDialog(
                         )
                     }
                     TextButton(
-                        onClick = { onConfirmArchiveTempOnly(prompt.tabId, prompt.closeAfter) },
+                        onClick = { onConfirmArchiveTempOnly(prompt.tabId, prompt.closeAfter, prompt.returnToBrowser) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(

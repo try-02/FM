@@ -45,13 +45,18 @@ data class ResumeEditorSummary(
 
 sealed interface EditorPrompt {
     data class BinaryFileConfirm(val file: File, val sizeBytes: Long) : EditorPrompt
-    data class CloseTabConfirm(val tabId: String, val fileName: String) : EditorPrompt
+    data class CloseTabConfirm(
+        val tabId: String,
+        val fileName: String,
+        val returnToBrowser: Boolean = false,
+    ) : EditorPrompt
     data class UpdateArchiveConfirm(
         val tabId: String,
         val entryName: String,
         val tempFile: File,
         val origin: ArchiveEditOrigin,
         val closeAfter: Boolean,
+        val returnToBrowser: Boolean = false,
     ) : EditorPrompt
     data class ArchiveUpdatePasswordConfirm(
         val tabId: String,
@@ -62,6 +67,7 @@ sealed interface EditorPrompt {
         val exitAfter: Boolean,
         val wrongPassword: Boolean,
         val mayBeCorrupt: Boolean,
+        val returnToBrowser: Boolean = false,
     ) : EditorPrompt
     data class ExitAppConfirm(
         val openCount: Int,
@@ -243,6 +249,9 @@ class EditorViewModel(
 
     private val _snack = Channel<EditorSnack>(capacity = Channel.BUFFERED)
     val snack: Flow<EditorSnack> = _snack.receiveAsFlow()
+
+    private val _navigateBackToBrowser = Channel<Unit>(capacity = Channel.BUFFERED)
+    val navigateBackToBrowser: Flow<Unit> = _navigateBackToBrowser.receiveAsFlow()
 
     private val buffers = LinkedHashMap<String, String>(8, 0.75f, true)
     private val lastPersistedDraftText = HashMap<String, String>()
@@ -810,16 +819,24 @@ class EditorViewModel(
         }
     }
 
-    fun requestCloseTab(tabId: String) {
+    fun requestCloseTab(tabId: String, returnToBrowser: Boolean = false) {
         val tab = _ui.value.tabs.firstOrNull { it.id == tabId } ?: return
         if (tab.isDirty) {
-            _ui.update { it.copy(prompt = EditorPrompt.CloseTabConfirm(tab.id, tab.name)) }
+            _ui.update {
+                it.copy(
+                    prompt = EditorPrompt.CloseTabConfirm(
+                        tabId = tab.id,
+                        fileName = tab.name,
+                        returnToBrowser = returnToBrowser,
+                    ),
+                )
+            }
         } else {
-            removeTab(tabId)
+            removeTab(tabId, returnToBrowser = returnToBrowser)
         }
     }
 
-    fun confirmCloseTabSave(tabId: String) {
+    fun confirmCloseTabSave(tabId: String, returnToBrowser: Boolean = false) {
         if (saveJob?.isActive == true) {
             _snack.trySend(EditorSnack(R.string.snack_busy))
             return
@@ -842,12 +859,13 @@ class EditorViewModel(
                                 tempFile = File(tab.path),
                                 origin = origin,
                                 closeAfter = true,
+                                returnToBrowser = returnToBrowser,
                             ),
                         )
                     }
                 } else {
                     _ui.update { it.copy(saving = false) }
-                    removeTab(tabId)
+                    removeTab(tabId, returnToBrowser = returnToBrowser)
                     _snack.trySend(EditorSnack(R.string.editor_saved))
                 }
             } catch (e: CancellationException) {
@@ -863,33 +881,38 @@ class EditorViewModel(
         }
     }
 
-    fun confirmCloseTabDiscard(tabId: String) {
+    fun confirmCloseTabDiscard(tabId: String, returnToBrowser: Boolean = false) {
         dismissPrompt()
-        removeTab(tabId)
+        removeTab(tabId, returnToBrowser = returnToBrowser)
     }
 
-    private fun removeTab(tabId: String) {
+    private fun removeTab(tabId: String, returnToBrowser: Boolean = false) {
         loadJobs.remove(tabId)?.cancel()
         buffers.remove(tabId)
         lastPersistedDraftText.remove(tabId)
         searchJob?.cancel()
+        var shouldNavigateBack = returnToBrowser
         _ui.update { s ->
             val removedIdx = s.tabs.indexOfFirst { it.id == tabId }
             if (removedIdx < 0) return@update s
             val remaining = s.tabs.filterNot { it.id == tabId }
+            if (remaining.isEmpty()) {
+                shouldNavigateBack = true
+            }
             val nextIdx = when {
                 remaining.isEmpty() -> 0
                 s.activeTabIndex > removedIdx -> s.activeTabIndex - 1
                 s.activeTabIndex >= remaining.size -> remaining.lastIndex
                 else -> s.activeTabIndex
             }
+            val resetUi = remaining.isEmpty() || shouldNavigateBack
             s.copy(
                 tabs = remaining,
                 activeTabIndex = nextIdx,
-                immersive = if (remaining.isEmpty()) false else s.immersive,
+                immersive = if (resetUi) false else s.immersive,
                 canUndo = false,
                 canRedo = false,
-                search = if (remaining.isEmpty()) {
+                search = if (resetUi) {
                     invalidateSearchResults(s.search).copy(open = false)
                 } else {
                     invalidateSearchResults(s.search)
@@ -898,6 +921,10 @@ class EditorViewModel(
         }
         refreshResumeSummary()
         schedulePersistSession(immediate = false)
+        if (shouldNavigateBack) {
+            _navigateBackToBrowser.trySend(Unit)
+            return
+        }
         val active = _ui.value.activeTab
         if (active != null && !active.loading) {
             if (active.isPagedMode) {
@@ -1417,7 +1444,11 @@ class EditorViewModel(
         }
     }
 
-    fun confirmArchiveTempOnly(tabId: String, closeAfter: Boolean) {
+    fun confirmArchiveTempOnly(
+        tabId: String,
+        closeAfter: Boolean,
+        returnToBrowser: Boolean = false,
+    ) {
         dismissPrompt()
         lastPersistedDraftText.remove(tabId)
         _ui.update { s ->
@@ -1429,7 +1460,7 @@ class EditorViewModel(
         }
         _snack.trySend(EditorSnack(R.string.archive_temp_only_saved))
         if (closeAfter) {
-            removeTab(tabId)
+            removeTab(tabId, returnToBrowser = returnToBrowser)
         } else {
             refreshResumeSummary()
             schedulePersistSession(immediate = false)
@@ -1446,7 +1477,11 @@ class EditorViewModel(
         }
     }
 
-    fun markArchiveUpdateSuccess(tabId: String, closeAfter: Boolean) {
+    fun markArchiveUpdateSuccess(
+        tabId: String,
+        closeAfter: Boolean,
+        returnToBrowser: Boolean = false,
+    ) {
         lastPersistedDraftText.remove(tabId)
         _ui.update { s ->
             s.copy(
@@ -1459,7 +1494,7 @@ class EditorViewModel(
         }
         _snack.trySend(EditorSnack(R.string.archive_updated))
         if (closeAfter) {
-            removeTab(tabId)
+            removeTab(tabId, returnToBrowser = returnToBrowser)
         } else {
             refreshResumeSummary()
             schedulePersistSession(immediate = false)
@@ -1475,6 +1510,7 @@ class EditorViewModel(
         exitAfter: Boolean,
         wrongPassword: Boolean,
         mayBeCorrupt: Boolean,
+        returnToBrowser: Boolean = false,
     ) {
         _ui.update {
             it.copy(
@@ -1489,6 +1525,7 @@ class EditorViewModel(
                     exitAfter = exitAfter,
                     wrongPassword = wrongPassword,
                     mayBeCorrupt = mayBeCorrupt,
+                    returnToBrowser = returnToBrowser,
                 ),
             )
         }

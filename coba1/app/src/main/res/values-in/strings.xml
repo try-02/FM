@@ -272,6 +272,9 @@
     </plurals>
     <string name="exit_save_session">Simpan sesi lalu tutup</string>
     <string name="exit_without_saving">Tutup tanpa menyimpan</string>
+    <string name="editor_exit_tab">Keluar</string>
+    <string name="editor_exit_immersive_short">Normal</string>
+    <string name="editor_drawer_empty">Belum ada tab terbuka</string>
     <!-- Hex Viewer -->
     <string name="hex_title">Hex Viewer</string>
     <string name="hex_subtitle_info">%1$s • %2$d B/baris • %3$dsp</string>

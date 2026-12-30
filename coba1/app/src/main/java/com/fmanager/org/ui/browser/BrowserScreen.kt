@@ -163,6 +163,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import com.fmanager.org.ui.editor.EditorTab
 
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif")
 
@@ -172,11 +180,12 @@ private enum class BrowserSheetType { NONE, VIEW_SORT, CREATE_NEW, FILTER }
 @Composable
 fun BrowserScreen(
     vm: BrowserViewModel,
-    openEditorTabCount: Int,
-    hasDirtyEditorTabs: Boolean,
+    editorTabs: List<EditorTab>,
+    activeEditorTabIndex: Int,
     resumeSummary: ResumeEditorSummary?,
     onOpenSearch: (File) -> Unit,
     onOpenEditor: () -> Unit,
+    onOpenEditorTab: (Int) -> Unit,
     onOpenFileInEditor: (File) -> Unit,
     onOpenFileInHex: (File) -> Unit,
     onOpenFileInArchive: (File, Boolean) -> Unit,
@@ -320,12 +329,12 @@ fun BrowserScreen(
                 trash = trash,
                 atVolumeRoot = atVolumeRoot,
                 atTrash = atTrash,
-                openEditorTabCount = openEditorTabCount,
-                hasDirtyEditorTabs = hasDirtyEditorTabs,
+                editorTabs = editorTabs,
+                activeEditorTabIndex = activeEditorTabIndex,
                 onOpenRoot = { vm.load(primaryRoot) },
                 onOpenVolume = vm::openVolume,
                 onOpenSearch = { onOpenSearch(ui.current) },
-                onOpenEditor = onOpenEditor,
+                onOpenEditorTab = onOpenEditorTab,
                 onOpenTrash = { vm.load(trash) },
                 onOpenSettings = onOpenSettings,
                 onRequestExit = onRequestExit,
@@ -693,165 +702,264 @@ private fun BrowserDrawerContent(
     trash: File,
     atVolumeRoot: Boolean,
     atTrash: Boolean,
-    openEditorTabCount: Int,
-    hasDirtyEditorTabs: Boolean,
+    editorTabs: List<EditorTab>,
+    activeEditorTabIndex: Int,
     onOpenRoot: () -> Unit,
     onOpenVolume: (StorageVolumeInfo) -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenEditor: () -> Unit,
+    onOpenEditorTab: (Int) -> Unit,
     onOpenTrash: () -> Unit,
     onOpenSettings: () -> Unit,
     onRequestExit: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var editorExpanded by remember { mutableStateOf(false) }
+    val hasDirtyEditorTabs = remember(editorTabs) { editorTabs.any { it.isDirty } }
+
+    LaunchedEffect(drawerState.isClosed) {
+        if (drawerState.isClosed) {
+            editorExpanded = false
+        }
+    }
+
     ModalDrawerSheet(
         drawerState = drawerState,
         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = AppIcons.Folder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            DrawerSectionLabel(stringResource(R.string.drawer_storage))
-            if (volumes.isEmpty()) {
-                NavigationDrawerItem(
-                    label = { Text(stringResource(R.string.storage_internal)) },
-                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                    selected = atVolumeRoot && !atTrash,
-                    onClick = {
-                        onOpenRoot()
-                        scope.launch { drawerState.close() }
-                    },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-                )
-            } else {
-                volumes.forEach { vol ->
-                    val volLabel = volumeDisplayLabel(vol)
-                    val volSub = when {
-                        !vol.accessible -> stringResource(R.string.storage_inaccessible)
-                        vol.totalText.isNotEmpty() ->
-                            stringResource(R.string.storage_space_free, vol.freeText, vol.totalText)
-                        else -> ""
-                    }
+                DrawerSectionLabel(stringResource(R.string.drawer_storage))
+                if (volumes.isEmpty()) {
                     NavigationDrawerItem(
-                        label = {
-                            Column {
-                                Text(
-                                    text = volLabel,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (volSub.isNotEmpty()) {
-                                    Text(
-                                        text = volSub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (!vol.accessible) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        },
-                        icon = { Icon(volumeIcon(vol.kind), contentDescription = null) },
-                        selected = !atTrash && activeVolume?.id == vol.id,
+                        label = { Text(stringResource(R.string.storage_internal)) },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                        selected = atVolumeRoot && !atTrash,
                         onClick = {
-                            onOpenVolume(vol)
+                            onOpenRoot()
                             scope.launch { drawerState.close() }
                         },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                     )
+                } else {
+                    volumes.forEach { vol ->
+                        val volLabel = volumeDisplayLabel(vol)
+                        val volSub = when {
+                            !vol.accessible -> stringResource(R.string.storage_inaccessible)
+                            vol.totalText.isNotEmpty() ->
+                                stringResource(R.string.storage_space_free, vol.freeText, vol.totalText)
+                            else -> ""
+                        }
+                        NavigationDrawerItem(
+                            label = {
+                                Column {
+                                    Text(
+                                        text = volLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (volSub.isNotEmpty()) {
+                                        Text(
+                                            text = volSub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (!vol.accessible) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            },
+                            icon = { Icon(volumeIcon(vol.kind), contentDescription = null) },
+                            selected = !atTrash && activeVolume?.id == vol.id,
+                            onClick = {
+                                onOpenVolume(vol)
+                                scope.launch { drawerState.close() }
+                            },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
                 }
-            }
-            DrawerSectionLabel(stringResource(R.string.drawer_tools))
-            NavigationDrawerItem(
-                label = { Text(stringResource(R.string.search_title)) },
-                icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                selected = false,
-                onClick = {
-                    scope.launch { drawerState.close() }
-                    onOpenSearch()
-                },
-                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-            )
-            NavigationDrawerItem(
-                label = { Text(stringResource(R.string.editor_title)) },
-                icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                badge = if (openEditorTabCount > 0) {
-                    {
-                        Badge(
-                            containerColor = if (hasDirtyEditorTabs) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (hasDirtyEditorTabs) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                DrawerSectionLabel(stringResource(R.string.drawer_tools))
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.search_title)) },
+                    icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenSearch()
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.editor_title)) },
+                    icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                    badge = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(openEditorTabCount.toString())
+                            if (editorTabs.isNotEmpty()) {
+                                Badge(
+                                    containerColor = if (hasDirtyEditorTabs) {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (hasDirtyEditorTabs) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                ) {
+                                    Text(editorTabs.size.toString())
+                                }
+                            }
+                            Icon(
+                                imageVector = if (editorExpanded) {
+                                    Icons.Filled.KeyboardArrowUp
+                                } else {
+                                    Icons.Filled.KeyboardArrowDown
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    },
+                    selected = editorExpanded,
+                    onClick = { editorExpanded = !editorExpanded },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                AnimatedVisibility(
+                    visible = editorExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 28.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (editorTabs.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.editor_drawer_empty),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        } else {
+                            editorTabs.forEachIndexed { index, tab ->
+                                val isActive = index == activeEditorTabIndex
+                                Surface(
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        onOpenEditorTab(index)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 42.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (tab.isDirty) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.outline,
+                                                ),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = tab.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.resume_line, tab.cursorLine + 1),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                } else {
-                    null
-                },
-                selected = false,
-                onClick = {
-                    scope.launch { drawerState.close() }
-                    onOpenEditor()
-                },
-                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-            )
-            NavigationDrawerItem(
-                label = { Text(stringResource(R.string.trash_title)) },
-                icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
-                selected = atTrash,
-                onClick = {
-                    onOpenTrash()
-                    scope.launch { drawerState.close() }
-                },
-                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-            )
-            NavigationDrawerItem(
-                label = { Text(stringResource(R.string.settings_title)) },
-                icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                selected = false,
-                onClick = {
-                    scope.launch { drawerState.close() }
-                    onOpenSettings()
-                },
-                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-            )
-            Spacer(Modifier.weight(1f))
+                }
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.trash_title)) },
+                    icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                    selected = atTrash,
+                    onClick = {
+                        onOpenTrash()
+                        scope.launch { drawerState.close() }
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+                NavigationDrawerItem(
+                    label = { Text(stringResource(R.string.settings_title)) },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenSettings()
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                )
+            }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             NavigationDrawerItem(
                 label = {
