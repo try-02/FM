@@ -175,6 +175,27 @@
         <item quantity="other">Menampilkan %d hasil pertama (batas tercapai)</item>
     </plurals>
     <string name="search_show_in_folder">Tampilkan di folder</string>
+    <string name="search_content_chip">Isi file</string>
+    <string name="search_filter_sheet_title">Filter pencarian</string>
+    <string name="search_filter_sheet_desc">Atur pencocokan nama, jenis item, dan ukuran file</string>
+    <string name="search_section_name_mode">Pencocokan nama</string>
+    <string name="search_section_type">Jenis item</string>
+    <string name="search_section_options">Opsi</string>
+    <string name="search_section_size">Ukuran file</string>
+    <string name="search_mode_glob_short">Wildcard</string>
+    <string name="search_mode_glob_hint">Contoh: *.kt, log_*.txt</string>
+    <string name="search_mode_regex_hint">Contoh: ^app_.*\\.log$</string>
+    <string name="search_case_chip">Aa</string>
+    <string name="search_hidden_chip">Tersembunyi</string>
+    <string name="search_apply">Terapkan</string>
+    <string name="search_apply_and_search">Terapkan &amp; Cari</string>
+    <string name="search_empty_expand_root">Cari di penyimpanan internal</string>
+    <string name="search_action_search_content">Cari isi file</string>
+    <string name="search_size_any">Semua</string>
+    <string name="search_size_lt_100kb">&lt; 100 KB</string>
+    <string name="search_size_gt_1mb">&gt; 1 MB</string>
+    <string name="search_size_gt_10mb">&gt; 10 MB</string>
+    <string name="search_size_gt_100mb">&gt; 100 MB</string>
     <!-- Editor -->
     <string name="editor_empty">Belum ada file dibuka</string>
     <string name="editor_empty_desc">Ketuk file teks di Browser untuk mulai mengedit</string>

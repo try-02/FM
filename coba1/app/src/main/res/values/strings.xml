@@ -186,6 +186,27 @@
         <item quantity="other">Showing first %d results (limit reached)</item>
     </plurals>
     <string name="search_show_in_folder">Show in folder</string>
+    <string name="search_content_chip">File content</string>
+    <string name="search_filter_sheet_title">Search filters</string>
+    <string name="search_filter_sheet_desc">Refine name matching, item type, and file size</string>
+    <string name="search_section_name_mode">Name matching</string>
+    <string name="search_section_type">Item type</string>
+    <string name="search_section_options">Options</string>
+    <string name="search_section_size">File size</string>
+    <string name="search_mode_glob_short">Wildcard</string>
+    <string name="search_mode_glob_hint">Example: *.kt, log_*.txt</string>
+    <string name="search_mode_regex_hint">Example: ^app_.*\\.log$</string>
+    <string name="search_case_chip">Aa</string>
+    <string name="search_hidden_chip">Hidden</string>
+    <string name="search_apply">Apply</string>
+    <string name="search_apply_and_search">Apply &amp; Search</string>
+    <string name="search_empty_expand_root">Search in internal storage</string>
+    <string name="search_action_search_content">Search inside files</string>
+    <string name="search_size_any">Any</string>
+    <string name="search_size_lt_100kb">&lt; 100 KB</string>
+    <string name="search_size_gt_1mb">&gt; 1 MB</string>
+    <string name="search_size_gt_10mb">&gt; 10 MB</string>
+    <string name="search_size_gt_100mb">&gt; 100 MB</string>
     <!-- Editor -->
     <string name="editor_empty">No file open</string>
     <string name="editor_empty_desc">Tap a text file in Browser to start editing</string>
