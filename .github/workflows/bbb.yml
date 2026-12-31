@@ -32,10 +32,22 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
 
+      - name: Vendor Native Modules
+        working-directory: firecrawl-src/apps/local
+        run: |
+          bash scripts/vendor-native.sh
+
+          test -f src/native/html.rs
+
+          if grep -q 'path = "../api/native/crates/' Cargo.toml; then
+            echo "Workspace dependency still exists!"
+            exit 1
+          fi
+
       - name: Install Cross
         run: cargo install cross --locked
 
-      - name: Build Firecrawl Local
+      - name: Build ARM64
         working-directory: firecrawl-src/apps/local
         run: |
           cross build \
@@ -44,9 +56,9 @@ jobs:
             --target aarch64-unknown-linux-gnu \
             --target-dir "$GITHUB_WORKSPACE/target"
 
-      - name: Verify binary
+      - name: Verify Binary
         run: |
-          BIN="target/aarch64-unknown-linux-gnu/release/firecrawl-local"
+          BIN="$GITHUB_WORKSPACE/target/aarch64-unknown-linux-gnu/release/firecrawl-local"
 
           file "$BIN"
           readelf -h "$BIN"
@@ -56,7 +68,7 @@ jobs:
           cp "$BIN" dist/firecrawl-local
           chmod +x dist/firecrawl-local
 
-      - name: Upload binary
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: firecrawl-local-aarch64
