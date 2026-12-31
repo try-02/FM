@@ -1,0 +1,65 @@
+
+name: Build Firecrawl Local ARM64
+
+on:
+  workflow_dispatch:
+    inputs:
+      firecrawl_ref:
+        description: "Firecrawl branch, tag, or commit"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Linux ARM64
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Firecrawl
+        uses: actions/checkout@v4
+        with:
+          repository: firecrawl/firecrawl
+          ref: ${{ inputs.firecrawl_ref }}
+          path: firecrawl-src
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Install Cross
+        run: cargo install cross --locked
+
+      - name: Build Firecrawl Local
+        working-directory: firecrawl-src/apps/local
+        run: |
+          cross build \
+            --locked \
+            --release \
+            --target aarch64-unknown-linux-gnu \
+            --target-dir "$GITHUB_WORKSPACE/target"
+
+      - name: Verify binary
+        run: |
+          BIN="target/aarch64-unknown-linux-gnu/release/firecrawl-local"
+
+          file "$BIN"
+          readelf -h "$BIN"
+          readelf -l "$BIN" | grep interpreter
+
+          mkdir -p dist
+          cp "$BIN" dist/firecrawl-local
+          chmod +x dist/firecrawl-local
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: firecrawl-local-aarch64
+          path: dist/firecrawl-local
+          if-no-files-found: error
+          retention-days: 7
