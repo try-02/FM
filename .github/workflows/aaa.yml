@@ -20,6 +20,13 @@ jobs:
           echo "--- pengaturan thread ---"
           grep -rn "n_threads" . || true
 
+      - name: Patch jumlah thread
+        run: |
+          F=tools/omni/voxcpm2/voxcpm2_runtime.cpp
+          grep -n 'Runtime: initialized' $F
+          sed -i '/Runtime: initialized/i\    if (const char * t = std::getenv("VOXCPM_THREADS")) set_n_threads(std::atoi(t));' $F
+          sed -i '1i #include <cstdlib>' $F
+
       - name: Build untuk Android arm64
         run: |
           cmake -B build \
