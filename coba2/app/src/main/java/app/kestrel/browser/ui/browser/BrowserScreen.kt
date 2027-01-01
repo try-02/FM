@@ -28,8 +28,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,19 +54,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -103,14 +108,14 @@ fun BrowserScreen(
     onSnackbarConsumed: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val snapshot = uiState.tabSnapshot
 
     val activeSnackbar = uiState.snackbarEvent
-    LaunchedEffect(activeSnackbar?.id) {
-        if (activeSnackbar != null) {
-            snackbarHostState.showSnackbar(context.getString(activeSnackbar.messageResId))
+    val snackbarMessage = activeSnackbar?.let { stringResource(it.messageResId) }
+    LaunchedEffect(activeSnackbar?.id, snackbarMessage) {
+        if (activeSnackbar != null && snackbarMessage != null) {
+            snackbarHostState.showSnackbar(snackbarMessage)
             onSnackbarConsumed(activeSnackbar.id)
         }
     }
@@ -241,8 +246,6 @@ private fun BrowserContentArea(
             )
         }
 
-        // Interstitials menutup penuh area konten web dengan permukaan opak sehingga
-        // halaman lama tidak berkedip atau menerima ketukan di balik peringatan.
         val sslError = snapshot.pendingSslError
         val httpWarning = snapshot.pendingHttpWarning
         val loadError = snapshot.loadError
@@ -669,10 +672,24 @@ private fun OmniboxBar(
     ) {
         if (uiState.isOmniboxFocused) {
             val focusRequester = remember { FocusRequester() }
+            val textFieldState = rememberTextFieldState(initialText = uiState.omniboxText)
             var hasAcquiredFocus by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
+                textFieldState.setTextAndPlaceCursorAtEnd(uiState.omniboxText)
                 focusRequester.requestFocus()
+            }
+
+            LaunchedEffect(textFieldState) {
+                snapshotFlow { textFieldState.text.toString() }
+                    .collect { latestText ->
+                        onTextChanged(latestText)
+                    }
+            }
+
+            val submitCurrentInput = {
+                onTextChanged(textFieldState.text.toString())
+                onSubmit()
             }
 
             Row(
@@ -687,7 +704,7 @@ private fun OmniboxBar(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (uiState.omniboxText.isEmpty()) {
+                    if (textFieldState.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.omnibox_hint),
                             style = MaterialTheme.typography.bodyLarge,
@@ -697,9 +714,7 @@ private fun OmniboxBar(
                         )
                     }
                     BasicTextField(
-                        value = uiState.omniboxText,
-                        onValueChange = onTextChanged,
-                        singleLine = true,
+                        state = textFieldState,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
@@ -709,9 +724,10 @@ private fun OmniboxBar(
                             imeAction = ImeAction.Go,
                             autoCorrectEnabled = false,
                         ),
-                        keyboardActions = KeyboardActions(
-                            onGo = { onSubmit() },
-                        ),
+                        onKeyboardAction = KeyboardActionHandler {
+                            submitCurrentInput()
+                        },
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
@@ -725,9 +741,12 @@ private fun OmniboxBar(
                     )
                 }
 
-                if (uiState.omniboxText.isNotEmpty()) {
+                if (textFieldState.text.isNotEmpty()) {
                     IconButton(
-                        onClick = { onTextChanged("") },
+                        onClick = {
+                            textFieldState.clearText()
+                            onTextChanged("")
+                        },
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
                         Icon(
@@ -738,7 +757,7 @@ private fun OmniboxBar(
                 }
 
                 IconButton(
-                    onClick = onSubmit,
+                    onClick = submitCurrentInput,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                 ) {
                     Icon(
@@ -799,9 +818,7 @@ private fun OmniboxBar(
                         painter = painterResource(R.drawable.ic_warning),
                         contentDescription = urlWarningCd,
                         tint = KestrelThemeDefaults.semanticColors.warning,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .semantics { contentDescription = urlWarningCd },
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -1012,7 +1029,7 @@ private fun shouldShowUrlWarningBanner(warnings: UrlWarnings): Boolean {
 
 private data class SecurityVisuals(
     @param:DrawableRes val iconRes: Int,
-    val tint: androidx.compose.ui.graphics.Color,
+    val tint: Color,
     val contentDescriptionRes: Int,
 )
 

@@ -2,6 +2,7 @@ package app.kestrel.browser.engine.webview
 
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
@@ -27,6 +28,7 @@ import app.kestrel.browser.engine.contract.ExternalAppPrompt
 import app.kestrel.browser.engine.contract.HttpWarningChallenge
 import app.kestrel.browser.engine.contract.PermissionPrompt
 import app.kestrel.browser.engine.contract.SslErrorChallenge
+import app.kestrel.browser.engine.contract.TabLifecycleState
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
 import app.kestrel.browser.engine.contract.WebTabSession
 import app.kestrel.browser.security.PolicyEngine
@@ -37,25 +39,39 @@ import kotlinx.coroutines.flow.update
 
 /**
  * Implementasi WebTabSession berbasis Android System WebView:
- * - Memakai MutableContextWrapper(applicationContext) agar tidak pernah membocorkan Activity saat detach.
- * - Seluruh operasi WebView dipastikan berjalan pada Main Thread.
- * - Menyediakan pemulihan aman pasca renderer crash serta pembersihan idempotent pada destroy().
+ * - Mengaitkan ProfileStore (melalui ProfileManager) untuk sesi PRIVATE bila didukung.
+ * - Mendukung suspensi RAM (ACTIVE -> WARM -> DISCARDED) dengan Bundle in-memory hanya untuk NORMAL,
+ *   sedangkan PRIVATE hanya menyimpan metadata URL/host/judul di RAM.
+ * - Seluruh operasi WebView dipastikan berjalan pada Main Thread dan pembersihan bersifat idempotent.
  */
 class WebViewTabSession(
     applicationContext: Context,
     override val tabId: TabId,
     override val sessionType: SessionType,
     private val policyEngine: PolicyEngine,
+    private val profileManager: ProfileManager,
     private val safeBrowsingEnabled: Boolean = true,
 ) : WebTabSession {
 
     private val appContext = applicationContext.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val initialProfileIsolated: Boolean = when (sessionType) {
+        SessionType.NORMAL -> true
+        SessionType.PRIVATE -> profileManager.isMultiProfileSupported()
+    }
+
+    @Volatile
+    private var _lifecycleState: TabLifecycleState = TabLifecycleState.ACTIVE
+    override val lifecycleState: TabLifecycleState
+        get() = _lifecycleState
+
     private val _state = MutableStateFlow(
         TabNavigationSnapshot(
             tabId = tabId,
             sessionType = sessionType,
+            lifecycleState = TabLifecycleState.ACTIVE,
+            isPrivateProfileIsolated = initialProfileIsolated,
             isOnStartPage = true,
         ),
     )
@@ -64,6 +80,7 @@ class WebViewTabSession(
     private var webView: WebView? = null
     private var contextWrapper: MutableContextWrapper? = null
     private var hostContainer: ViewGroup? = null
+    private var hasRegisteredPrivateWebView = false
 
     private var isDestroyed = false
     private var isAttached = false
@@ -71,6 +88,7 @@ class WebViewTabSession(
 
     private var lastTargetUrl: String? = null
     private var pendingSslFailingUrl: String? = null
+    private var savedNormalWebViewState: Bundle? = null
 
     private val clientCallbacks = object : KestrelWebViewClient.Callbacks {
         override fun onNavigationLoadingStarted(
@@ -81,7 +99,6 @@ class WebViewTabSession(
         ) {
             if (isDestroyed) return
             _state.update { current ->
-                // Jangan menimpa interstitial SSL / HTTP / error jika onPageStarted berasal dari load batal.
                 if (current.pendingSslError != null ||
                     current.pendingHttpWarning != null ||
                     current.loadError != null
@@ -160,8 +177,6 @@ class WebViewTabSession(
 
         override fun onRequestLoadUpgradedHttps(upgradedHttpsUrl: String) {
             if (isDestroyed) return
-            // JANGAN panggil prepareUserNavigation() di sini agar attemptedUpgradeHostPorts
-            // dan pendingHttpsUpgrade di KestrelWebViewClient tetap utuh menjaga loop downgrade.
             lastTargetUrl = upgradedHttpsUrl
             val parsed = UrlClassifier.parseUrlInfo(upgradedHttpsUrl)
             _state.update { current ->
@@ -338,6 +353,7 @@ class WebViewTabSession(
         override fun onRendererProcessGone(didCrash: Boolean) {
             if (isDestroyed) return
             chromeClient.denyAndClearAllPendingPermissions()
+            savedNormalWebViewState = null
             teardownWebViewInstance()
             val currentState = _state.value
             _state.update {
@@ -389,6 +405,7 @@ class WebViewTabSession(
             !isDestroyed &&
                 isAttached &&
                 isResumed &&
+                _lifecycleState == TabLifecycleState.ACTIVE &&
                 !_state.value.isOnStartPage &&
                 !_state.value.isRendererDead
         },
@@ -431,6 +448,11 @@ class WebViewTabSession(
     override fun reload() {
         runOnMain {
             if (isDestroyed) return@runOnMain
+            if (_lifecycleState == TabLifecycleState.DISCARDED) {
+                restoreIfDiscardedInternal()
+                return@runOnMain
+            }
+
             val current = _state.value
             if (current.isOnStartPage) return@runOnMain
             if (current.isRendererDead) {
@@ -438,8 +460,7 @@ class WebViewTabSession(
                 return@runOnMain
             }
 
-            val target = lastTargetUrl ?: current.currentUrl.takeIf { it.isNotBlank() }
-            if (target == null) return@runOnMain
+            val target = lastTargetUrl ?: current.currentUrl.takeIf { it.isNotBlank() } ?: return@runOnMain
 
             if (current.pendingSslError != null || current.pendingHttpWarning != null || current.loadError != null) {
                 loadUrlDirectInternal(target)
@@ -616,6 +637,10 @@ class WebViewTabSession(
             hostContainer = container
             isAttached = true
 
+            if (_lifecycleState == TabLifecycleState.DISCARDED) {
+                restoreIfDiscardedInternal()
+            }
+
             val current = _state.value
             if (webView == null && !current.isOnStartPage && !current.isRendererDead) {
                 ensureWebView()
@@ -660,6 +685,10 @@ class WebViewTabSession(
             isResumed = false
             chromeClient.denyAndClearAllPendingPermissions()
             webView?.onPause()
+            if (_lifecycleState != TabLifecycleState.DISCARDED) {
+                _lifecycleState = TabLifecycleState.WARM
+                _state.update { it.copy(lifecycleState = TabLifecycleState.WARM) }
+            }
         }
     }
 
@@ -667,9 +696,59 @@ class WebViewTabSession(
         runOnMain {
             if (isDestroyed) return@runOnMain
             isResumed = true
+            if (_lifecycleState == TabLifecycleState.DISCARDED) {
+                restoreIfDiscardedInternal()
+            } else {
+                _lifecycleState = TabLifecycleState.ACTIVE
+                _state.update { it.copy(lifecycleState = TabLifecycleState.ACTIVE) }
+            }
             if (isAttached && !_state.value.isOnStartPage && !_state.value.isRendererDead) {
                 webView?.onResume()
             }
+        }
+    }
+
+    override fun suspendToDiscarded() {
+        runOnMain {
+            if (isDestroyed || _lifecycleState == TabLifecycleState.DISCARDED) return@runOnMain
+            chromeClient.denyAndClearAllPendingPermissions()
+            webViewClient.clearPendingStateForStartPage()
+
+            val wv = webView
+            val currentSnapshot = _state.value
+            if (sessionType == SessionType.NORMAL &&
+                wv != null &&
+                !currentSnapshot.isOnStartPage &&
+                !currentSnapshot.isRendererDead
+            ) {
+                val bundle = Bundle()
+                val savedList = try {
+                    wv.saveState(bundle)
+                } catch (t: Throwable) {
+                    KestrelLog.w(TAG, t) { "Failed saving NORMAL WebView state in memory" }
+                    null
+                }
+                savedNormalWebViewState = if (savedList != null) bundle else null
+            } else {
+                // Mode PRIVATE tidak pernah menyimpan Bundle state; hanya URL/title/host di RAM.
+                savedNormalWebViewState = null
+            }
+
+            teardownWebViewInstance()
+            _lifecycleState = TabLifecycleState.DISCARDED
+            _state.update {
+                it.copy(
+                    lifecycleState = TabLifecycleState.DISCARDED,
+                    isLoading = false,
+                    progress = 0,
+                )
+            }
+        }
+    }
+
+    override fun restoreIfDiscarded() {
+        runOnMain {
+            restoreIfDiscardedInternal()
         }
     }
 
@@ -679,6 +758,7 @@ class WebViewTabSession(
             isDestroyed = true
             isAttached = false
             isResumed = false
+            savedNormalWebViewState = null
             chromeClient.denyAndClearAllPendingPermissions()
             webViewClient.clearPendingStateForStartPage()
             teardownWebViewInstance()
@@ -686,10 +766,70 @@ class WebViewTabSession(
         }
     }
 
+    private fun restoreIfDiscardedInternal() {
+        if (isDestroyed || _lifecycleState != TabLifecycleState.DISCARDED) return
+
+        val nextState = if (isResumed) TabLifecycleState.ACTIVE else TabLifecycleState.WARM
+        _lifecycleState = nextState
+        _state.update { it.copy(lifecycleState = nextState) }
+
+        val currentSnapshot = _state.value
+        if (currentSnapshot.isOnStartPage) {
+            savedNormalWebViewState = null
+            return
+        }
+
+        val bundle = savedNormalWebViewState
+        savedNormalWebViewState = null
+
+        if (sessionType == SessionType.NORMAL &&
+            bundle != null &&
+            currentSnapshot.pendingSslError == null &&
+            currentSnapshot.pendingHttpWarning == null &&
+            currentSnapshot.loadError == null
+        ) {
+            val wv = ensureWebView()
+            val restoredList = try {
+                wv.restoreState(bundle)
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed restoring NORMAL WebView state bundle" }
+                null
+            }
+            if (restoredList != null) {
+                val restoredUrl = currentSnapshot.currentUrl.takeIf { it.isNotBlank() }
+                lastTargetUrl = restoredUrl
+                if (restoredUrl != null) {
+                    webViewClient.prepareUserNavigation(targetUrl = restoredUrl, originalHttpUrl = null)
+                }
+                _state.update {
+                    it.copy(
+                        canGoBack = wv.canGoBack(),
+                        canGoForward = wv.canGoForward(),
+                        isLoading = true,
+                        progress = 15,
+                    )
+                }
+                return
+            }
+        }
+
+        val fallbackUrl = lastTargetUrl ?: currentSnapshot.currentUrl.takeIf { it.isNotBlank() }
+        if (fallbackUrl != null && UrlSanitizer.sanitizeIncomingExternalUrl(fallbackUrl) != null) {
+            loadUrlDirectInternal(fallbackUrl)
+        } else {
+            goToStartPageInternal()
+        }
+    }
+
     private fun loadUrlDirectInternal(url: String) {
         if (isDestroyed) return
         chromeClient.denyAndClearAllPendingPermissions()
         pendingSslFailingUrl = null
+        savedNormalWebViewState = null
+
+        if (_lifecycleState == TabLifecycleState.DISCARDED) {
+            _lifecycleState = if (isResumed) TabLifecycleState.ACTIVE else TabLifecycleState.WARM
+        }
 
         when (val decision = policyEngine.evaluateTopLevelNavigation(sessionType, url)) {
             NavigationPolicyDecision.OpenInternalStartPage -> goToStartPageInternal()
@@ -723,6 +863,7 @@ class WebViewTabSession(
 
                 _state.update { current ->
                     current.copy(
+                        lifecycleState = _lifecycleState,
                         isOnStartPage = false,
                         currentUrl = targetUrl,
                         displayHost = parsed?.displayHost.orEmpty(),
@@ -749,6 +890,7 @@ class WebViewTabSession(
                 lastTargetUrl = decision.httpUrl
                 _state.update { current ->
                     current.copy(
+                        lifecycleState = _lifecycleState,
                         isOnStartPage = false,
                         currentUrl = decision.httpUrl,
                         displayHost = decision.host,
@@ -769,6 +911,7 @@ class WebViewTabSession(
             is NavigationPolicyDecision.BlockDangerousScheme -> {
                 _state.update {
                     it.copy(
+                        lifecycleState = _lifecycleState,
                         isLoading = false,
                         blockedNotice = BlockedNotice.SchemeBlocked(decision.scheme, decision.reason),
                     )
@@ -777,6 +920,7 @@ class WebViewTabSession(
             is NavigationPolicyDecision.RejectMalformed -> {
                 _state.update {
                     it.copy(
+                        lifecycleState = _lifecycleState,
                         isLoading = false,
                         blockedNotice = BlockedNotice.MalformedRejected(decision.reason),
                     )
@@ -785,6 +929,7 @@ class WebViewTabSession(
             is NavigationPolicyDecision.PromptExternalApp -> {
                 _state.update {
                     it.copy(
+                        lifecycleState = _lifecycleState,
                         isLoading = false,
                         pendingExternalApp = ExternalAppPrompt(
                             rawUri = decision.rawUri,
@@ -803,18 +948,23 @@ class WebViewTabSession(
         webViewClient.clearPendingStateForStartPage()
         pendingSslFailingUrl = null
         lastTargetUrl = null
+        savedNormalWebViewState = null
         webView?.let { wv ->
             wv.stopLoading()
             wv.onPause()
         }
-        _state.value = TabNavigationSnapshot(
-            tabId = tabId,
-            sessionType = sessionType,
-            isOnStartPage = true,
-            canGoBack = webView?.canGoBack() ?: false,
-            canGoForward = false,
-            securityState = ConnectionSecurityState.NEUTRAL_START_PAGE,
-        )
+        _state.update { current ->
+            TabNavigationSnapshot(
+                tabId = tabId,
+                sessionType = sessionType,
+                lifecycleState = _lifecycleState,
+                isPrivateProfileIsolated = current.isPrivateProfileIsolated,
+                isOnStartPage = true,
+                canGoBack = webView?.canGoBack() ?: false,
+                canGoForward = false,
+                securityState = ConnectionSecurityState.NEUTRAL_START_PAGE,
+            )
+        }
     }
 
     private fun cancelSslErrorInternal() {
@@ -843,6 +993,7 @@ class WebViewTabSession(
 
     private fun recoverFromRendererCrashInternal() {
         if (isDestroyed) return
+        savedNormalWebViewState = null
         teardownWebViewInstance()
         _state.update { it.copy(isRendererDead = false, loadError = null) }
 
@@ -857,19 +1008,25 @@ class WebViewTabSession(
     private fun ensureWebView(): WebView {
         webView?.let { return it }
 
-        val (created, wrapper) = WebViewFactory.createHardenedWebView(
+        val created = WebViewFactory.createHardenedWebView(
             applicationContext = appContext,
             sessionType = sessionType,
+            profileManager = profileManager,
             safeBrowsingEnabled = safeBrowsingEnabled,
         )
-        created.webViewClient = webViewClient
-        created.webChromeClient = chromeClient
+        if (created.isProfileIsolated && sessionType == SessionType.PRIVATE) {
+            hasRegisteredPrivateWebView = true
+        }
+
+        val wv = created.webView
+        wv.webViewClient = webViewClient
+        wv.webChromeClient = chromeClient
 
         val container = hostContainer
         if (isAttached && container != null) {
-            wrapper.baseContext = container.context
+            created.contextWrapper.baseContext = container.context
             container.addView(
-                created,
+                wv,
                 ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -877,13 +1034,21 @@ class WebViewTabSession(
             )
         }
 
-        webView = created
-        contextWrapper = wrapper
-        return created
+        webView = wv
+        contextWrapper = created.contextWrapper
+        _state.update { it.copy(isPrivateProfileIsolated = created.isProfileIsolated) }
+        return wv
     }
 
     private fun teardownWebViewInstance() {
-        val wv = webView ?: return
+        val wv = webView
+        if (wv == null) {
+            if (hasRegisteredPrivateWebView) {
+                hasRegisteredPrivateWebView = false
+                profileManager.onPrivateWebViewDestroyed()
+            }
+            return
+        }
         webView = null
         try {
             wv.stopLoading()
@@ -902,6 +1067,10 @@ class WebViewTabSession(
         } finally {
             contextWrapper?.baseContext = appContext
             contextWrapper = null
+            if (hasRegisteredPrivateWebView) {
+                hasRegisteredPrivateWebView = false
+                profileManager.onPrivateWebViewDestroyed()
+            }
         }
     }
 

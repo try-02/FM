@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.view.View
-import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat
@@ -15,10 +14,11 @@ import app.kestrel.browser.core.model.SessionType
 
 /**
  * Factory terpusat pembuatan & hardening instance WebView sesuai SECURITY_PRIVACY.md §2.1:
+ * - Mengaitkan ProfileStore sebelum menyentuh WebSettings/navigasi
  * - Zero @JavascriptInterface
  * - File & Content access dimatikan total
  * - Mixed content dilarang total (MIXED_CONTENT_NEVER_ALLOW)
- * - Third-party cookies dimatikan secara default
+ * - Third-party cookies dimatikan pada CookieManager profil terkait
  * - WebContentsDebugging strictly BuildConfig.DEBUG only
  */
 object WebViewFactory {
@@ -28,23 +28,39 @@ object WebViewFactory {
     @Volatile
     private var debuggingConfigured = false
 
+    data class CreatedWebView(
+        val webView: WebView,
+        val contextWrapper: MutableContextWrapper,
+        val isProfileIsolated: Boolean,
+    )
+
     fun createHardenedWebView(
         applicationContext: Context,
         sessionType: SessionType,
+        profileManager: ProfileManager,
         safeBrowsingEnabled: Boolean = true,
-    ): Pair<WebView, MutableContextWrapper> {
+    ): CreatedWebView {
         ensureDebuggingFlag()
 
         val contextWrapper = MutableContextWrapper(applicationContext.applicationContext)
         val webView = WebView(contextWrapper)
 
+        // Wajib dipanggil sebelum mengakses webView.settings atau CookieManager.
+        val isProfileIsolated = profileManager.assignProfileIfSupported(webView, sessionType)
+
         hardenSettings(
             webView = webView,
             sessionType = sessionType,
+            isProfileIsolated = isProfileIsolated,
+            profileManager = profileManager,
             safeBrowsingEnabled = safeBrowsingEnabled,
         )
 
-        return webView to contextWrapper
+        return CreatedWebView(
+            webView = webView,
+            contextWrapper = contextWrapper,
+            isProfileIsolated = isProfileIsolated,
+        )
     }
 
     private fun ensureDebuggingFlag() {
@@ -62,6 +78,8 @@ object WebViewFactory {
     private fun hardenSettings(
         webView: WebView,
         sessionType: SessionType,
+        isProfileIsolated: Boolean,
+        profileManager: ProfileManager,
         safeBrowsingEnabled: Boolean,
     ) {
         val settings = webView.settings
@@ -90,12 +108,13 @@ object WebViewFactory {
         }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED)) {
-            // Matikan fetch favicon otomatis pada Fase 1 untuk hemat RAM/bandwidth dan cegah kebocoran jaringan.
             WebSettingsCompat.setDownloadFaviconsEnabled(settings, false)
         }
 
         try {
-            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+            profileManager
+                .getCookieManagerForSession(sessionType, isProfileIsolated)
+                ?.setAcceptThirdPartyCookies(webView, false)
         } catch (t: Throwable) {
             KestrelLog.w(TAG, t) { "Failed to disable third-party cookies" }
         }

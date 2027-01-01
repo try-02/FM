@@ -20,16 +20,14 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Implementasi BrowserEngine berbasis Android System WebView + androidx.webkit:1.18.0.
- *
- * Catatan isolasi mode privat (Fase 1):
- * Integrasi ProfileStore multi-profile dijadwalkan pada Fase 2; hingga Fase 2 diaktifkan,
- * pembersihan data privat membersihkan policy in-memory dan form data tanpa menghapus cookie sesi NORMAL.
+ * Implementasi BrowserEngine berbasis Android System WebView + androidx.webkit:1.18.0
+ * dengan isolasi ProfileStore melalui ProfileManager untuk sesi PRIVATE.
  */
 class AndroidWebViewEngine(
     applicationContext: Context,
     private val dispatchers: AppDispatchers,
     private val policyEngine: PolicyEngine,
+    private val profileManager: ProfileManager = ProfileManager(),
     private val safeBrowsingEnabledByDefault: Boolean = true,
 ) : BrowserEngine {
 
@@ -39,6 +37,9 @@ class AndroidWebViewEngine(
     override val capabilities: WebCapabilitySnapshot by lazy {
         WebViewCapability.inspect(appContext)
     }
+
+    override val isPrivateProfileIsolated: Boolean
+        get() = profileManager.isMultiProfileSupported()
 
     override fun warmupAsync() {
         if (!warmupStarted.compareAndSet(false, true)) return
@@ -76,6 +77,7 @@ class AndroidWebViewEngine(
                         KestrelLog.d(TAG) {
                             "WebView startup completed (uiBlockingMs=${result.totalTimeInUiThreadMillis})"
                         }
+                        profileManager.sweepStalePrivateProfileAtStartup()
                     }
 
                     override fun onError(error: WebViewStartupException) {
@@ -94,6 +96,7 @@ class AndroidWebViewEngine(
             tabId = tabId,
             sessionType = sessionType,
             policyEngine = policyEngine,
+            profileManager = profileManager,
             safeBrowsingEnabled = safeBrowsingEnabledByDefault,
         )
     }
@@ -109,6 +112,7 @@ class AndroidWebViewEngine(
             } catch (t: Throwable) {
                 KestrelLog.w(TAG, t) { "Failed to clear WebView form data" }
             }
+            profileManager.wipeAndDeletePrivateProfile()
         }
     }
 

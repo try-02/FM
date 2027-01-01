@@ -14,6 +14,12 @@ import app.kestrel.browser.core.model.WebCapabilitySnapshot
 import app.kestrel.browser.core.model.WebPermissionKind
 import kotlinx.coroutines.flow.StateFlow
 
+enum class TabLifecycleState {
+    ACTIVE,
+    WARM,
+    DISCARDED,
+}
+
 data class SslErrorChallenge(
     val hostPortKey: String,
     val host: String,
@@ -60,6 +66,8 @@ sealed interface BlockedNotice {
 data class TabNavigationSnapshot(
     val tabId: TabId,
     val sessionType: SessionType,
+    val lifecycleState: TabLifecycleState = TabLifecycleState.ACTIVE,
+    val isPrivateProfileIsolated: Boolean = true,
     val isOnStartPage: Boolean = true,
     val currentUrl: String = "",
     val displayHost: String = "",
@@ -82,6 +90,7 @@ data class TabNavigationSnapshot(
 interface WebTabSession {
     val tabId: TabId
     val sessionType: SessionType
+    val lifecycleState: TabLifecycleState
     val state: StateFlow<TabNavigationSnapshot>
 
     fun loadInput(rawInput: String)
@@ -106,11 +115,14 @@ interface WebTabSession {
     fun detachFromHost()
     fun onPause()
     fun onResume()
+    fun suspendToDiscarded()
+    fun restoreIfDiscarded()
     fun destroy()
 }
 
 interface BrowserEngine {
     val capabilities: WebCapabilitySnapshot
+    val isPrivateProfileIsolated: Boolean
 
     fun warmupAsync()
     fun createSession(tabId: TabId, sessionType: SessionType): WebTabSession
