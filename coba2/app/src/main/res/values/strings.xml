@@ -33,7 +33,7 @@
     <string name="start_page_title">Kestrel Browser</string>
     <string name="start_page_tagline">Ringan, cepat, dan privat secara default.</string>
     <string name="start_page_privacy_pill">Nol Telemetri • HTTPS-First • Nol @JavascriptInterface</string>
-    <string name="start_page_search_prompt">Cari di DuckDuckGo atau ketik alamat web</string>
+    <string name="start_page_search_prompt">Cari di %1$s atau ketik alamat web</string>
     <string name="start_page_engine_info">Engine WebView: %1$s (%2$s)</string>
     <string name="start_page_engine_unavailable">Engine WebView: informasi paket tidak tersedia</string>
     <string name="private_isolation_full_badge">Mode Privat • Profil WebView Terisolasi</string>
@@ -68,11 +68,18 @@
     <string name="menu_new_tab">Tab Baru</string>
     <string name="menu_new_private_tab">Tab Privat Baru</string>
     <string name="menu_burn_private_tabs">Hapus Tab Privat</string>
+    <string name="menu_bookmark_add">Simpan Bookmark</string>
+    <string name="menu_bookmark_remove">Hapus Bookmark</string>
+    <string name="menu_library">Bookmark &amp; Riwayat</string>
     <string name="menu_site_info">Info Situs &amp; Shield</string>
+    <string name="menu_settings">Pengaturan</string>
+    <string name="menu_clear_data">Hapus Data</string>
     <string name="menu_copy_clean_url">Salin URL Bersih</string>
     <string name="menu_share_clean_url">Bagikan URL Bersih</string>
+    <string name="menu_copy_url">Salin URL</string>
+    <string name="menu_share_url">Bagikan URL</string>
 
-    <!-- Site Info & Kestrel Shield Sheet (Fase 3B) -->
+    <!-- Site Info & Kestrel Shield Sheet -->
     <string name="site_info_title">Info Situs &amp; Kestrel Shield</string>
     <string name="site_info_connection_secure">Koneksi HTTPS terenkripsi</string>
     <string name="site_info_connection_http">Koneksi HTTP tidak terenkripsi</string>
@@ -87,16 +94,19 @@
     <string name="site_info_blocked_empty_paused">Kestrel Shield sedang dijeda sementara untuk situs ini.</string>
     <string name="site_info_blocked_ram_note">Daftar domain di atas hanya disimpan di RAM untuk tab ini dan dihapus saat berpindah halaman atau menutup tab.</string>
     <string name="site_info_protections_header">Perlindungan Aktif</string>
-    <string name="site_info_protection_cookies">Cookie pihak ketiga: Diblokir</string>
+    <string name="site_info_protection_cookies_blocked">Cookie pihak ketiga: Diblokir</string>
+    <string name="site_info_protection_cookies_allowed">Cookie pihak ketiga: Diizinkan oleh pengaturan</string>
     <string name="site_info_protection_gpc_header_active">Header Sec-GPC: 1 aktif untuk situs ini</string>
     <string name="site_info_protection_gpc_header_paused">Header Sec-GPC: 1 dijeda sementara untuk situs ini</string>
     <string name="site_info_protection_gpc_js_enabled">navigator.globalPrivacyControl: Aktif (tanpa bridge JS)</string>
     <string name="site_info_protection_gpc_js_unsupported">navigator.globalPrivacyControl: Tidak didukung versi WebView ini</string>
-    <string name="site_info_protection_js_hardened">JavaScript aktif (nol @JavascriptInterface)</string>
+    <string name="site_info_protection_js_enabled">JavaScript: Aktif (nol @JavascriptInterface)</string>
+    <string name="site_info_protection_js_disabled">JavaScript: Dinonaktifkan melalui Pengaturan</string>
     <string name="site_info_action_copy_clean">Salin URL Bersih</string>
+    <string name="site_info_action_copy_raw">Salin URL</string>
     <string name="site_info_action_close">Tutup</string>
 
-    <!-- Tab Switcher Sheet (Fase 2B) -->
+    <!-- Tab Switcher Sheet -->
     <string name="tab_switcher_title">Tab</string>
     <string name="tab_switcher_segment_normal">Normal (%1$d)</string>
     <string name="tab_switcher_segment_private">Privat (%1$d)</string>
@@ -111,14 +121,91 @@
     <string name="tab_switcher_cd_close_sheet">Tutup pengelola tab</string>
     <string name="tab_switcher_empty_private">Belum ada tab privat terbuka. Sesi privat terpisah dari riwayat dan tab normal Anda.</string>
 
-    <string name="clipboard_url_label">URL Bersih Kestrel</string>
+    <!-- SettingsScreen (Fase 4B-2) -->
+    <string name="settings_title">Pengaturan</string>
+    <string name="settings_cd_back">Tutup pengaturan</string>
+    <string name="settings_section_appearance">Tampilan</string>
+    <string name="settings_theme_label">Tema Aplikasi</string>
+    <string name="settings_theme_system">Sistem</string>
+    <string name="settings_theme_light">Terang</string>
+    <string name="settings_theme_dark">Gelap</string>
+    <string name="settings_theme_amoled">AMOLED</string>
+    <string name="settings_dynamic_color_title">Dynamic Color</string>
+    <string name="settings_dynamic_color_desc">Selaraskan aksen dengan wallpaper sistem (Android 12+).</string>
+    <string name="settings_dynamic_color_disabled_desc">Tidak tersedia saat tema AMOLED aktif atau di bawah Android 12.</string>
+    <string name="settings_toolbar_pos_label">Posisi Toolbar</string>
+    <string name="settings_toolbar_pos_desc">Berlaku di layar ponsel ringkas (&lt; 600dp); layar lebar tetap memakai toolbar atas.</string>
+    <string name="settings_toolbar_bottom">Bawah</string>
+    <string name="settings_toolbar_top">Atas</string>
+    <string name="settings_section_search">Mesin Pencari</string>
+    <string name="settings_section_privacy">Privasi &amp; Keamanan</string>
+    <string name="settings_https_first_title">HTTPS-First</string>
+    <string name="settings_https_first_desc">Coba sambungan terenkripsi HTTPS lebih dulu dan konfirmasi sebelum jatuh ke HTTP.</string>
+    <string name="settings_local_http_title">Konfirmasi HTTP Jaringan Lokal</string>
+    <string name="settings_local_http_desc">Minta konfirmasi sebelum membuka alamat router atau server lokal lewat HTTP.</string>
+    <string name="settings_shield_global_title">Kestrel Shield (Global)</string>
+    <string name="settings_shield_global_desc">Blokir domain pelacak, iklan, dan session-replay pihak ketiga secara offline.</string>
+    <string name="settings_block_3p_cookies_title">Blokir Cookie Pihak Ketiga</string>
+    <string name="settings_block_3p_cookies_desc">Mencegah situs pihak ketiga membaca atau menyimpan cookie lintas situs.</string>
+    <string name="settings_javascript_title">JavaScript</string>
+    <string name="settings_javascript_desc">Mematikan JavaScript memperkecil risiko skrip, namun dapat merusak sebagian situs modern.</string>
+    <string name="settings_safe_browsing_title">Safe Browsing</string>
+    <string name="settings_safe_browsing_desc">Memeriksa situs berbahaya menggunakan layanan provider sistem/Google bila diaktifkan.</string>
+    <string name="settings_strip_tracking_title">Bersihkan Parameter Tracking</string>
+    <string name="settings_strip_tracking_desc">Hapus parameter pelacakan (utm_*, fbclid, gclid) saat menyalin atau membagikan URL.</string>
+    <string name="settings_section_data">Data &amp; Penyimpanan</string>
+    <string name="settings_clear_data_action">Hapus Data Penjelajahan</string>
+    <string name="settings_reset_defaults_action">Reset Pengaturan Default</string>
+    <string name="settings_reset_confirm_title">Reset seluruh pengaturan?</string>
+    <string name="settings_reset_confirm_desc">Pengaturan tampilan, mesin pencari, dan privasi akan dikembalikan ke nilai awal yang aman. Bookmark dan tab Anda tetap utuh.</string>
+    <string name="settings_reset_confirm_button">Reset</string>
+    <string name="settings_action_cancel">Batal</string>
+
+    <!-- LibrarySheet: Bookmark & Riwayat (Fase 4B-2) -->
+    <string name="library_title">Bookmark &amp; Riwayat</string>
+    <string name="library_cd_close">Tutup daftar bookmark dan riwayat</string>
+    <string name="library_tab_bookmarks">Bookmark (%1$d)</string>
+    <string name="library_tab_history">Riwayat (%1$d)</string>
+    <string name="library_search_hint">Cari judul atau alamat tersimpan</string>
+    <string name="library_search_cd_clear">Bersihkan pencarian</string>
+    <string name="library_private_history_notice">Sesi Privat tidak pernah dicatat ke riwayat.</string>
+    <string name="library_empty_bookmarks">Belum ada bookmark tersimpan.</string>
+    <string name="library_empty_history">Belum ada riwayat penjelajahan tercatat.</string>
+    <string name="library_empty_search">Tidak ada hasil yang cocok dengan pencarian Anda.</string>
+    <string name="library_cd_delete_item">Hapus %1$s</string>
+    <string name="library_visit_count_format">%1$s • %2$d kunjungan</string>
+
+    <!-- ClearBrowsingDataDialog (Fase 4B-2) -->
+    <string name="clear_data_title">Hapus Data Penjelajahan</string>
+    <string name="clear_data_desc">Pilih kategori data yang ingin dihapus secara permanen dari perangkat.</string>
+    <string name="clear_data_history">Riwayat Penjelajahan</string>
+    <string name="clear_data_history_desc">Menghapus daftar halaman yang pernah dikunjungi di mode Normal.</string>
+    <string name="clear_data_cookies_cache">Cookie, Cache, &amp; Data Situs Normal</string>
+    <string name="clear_data_cookies_cache_desc">Menghapus cookie, WebStorage, form data, dan cache tab Normal.</string>
+    <string name="clear_data_site_settings">Pengecualian Shield &amp; Situs Normal</string>
+    <string name="clear_data_site_settings_desc">Mengembalikan status Shield &amp; izin HTTP/SSL sementara ke default.</string>
+    <string name="clear_data_private_tabs">Tab &amp; Data Privat (%1$d terbuka)</string>
+    <string name="clear_data_private_tabs_desc">Menutup dan membakar seluruh tab privat aktif beserta profilnya.</string>
+    <string name="clear_data_bookmarks">Bookmark</string>
+    <string name="clear_data_bookmarks_desc">Menghapus seluruh bookmark tersimpan (tidak dapat dikembalikan).</string>
+    <string name="clear_data_confirm">Hapus Data Terpilih</string>
+    <string name="clear_data_cancel">Batal</string>
+
+    <!-- Clipboard, Share, & Snackbars -->
+    <string name="clipboard_url_label">URL Kestrel Browser</string>
     <string name="share_url_chooser_title">Bagikan URL melalui</string>
     <string name="snackbar_url_copied">URL bersih disalin ke papan klip</string>
+    <string name="snackbar_url_copied_raw">URL disalin ke papan klip</string>
     <string name="snackbar_url_not_shareable">Hanya URL HTTP/HTTPS valid yang dapat disalin atau dibagikan</string>
     <string name="snackbar_external_app_failed">Gagal membuka aplikasi eksternal</string>
     <string name="snackbar_no_external_app_handler">Tidak ada aplikasi terpasang yang mendukung tautan ini</string>
     <string name="snackbar_private_burned">Seluruh tab &amp; data privat telah dihapus</string>
     <string name="snackbar_new_tab_opened">Tautan dibuka di tab baru</string>
+    <string name="snackbar_bookmark_saved">Bookmark disimpan</string>
+    <string name="snackbar_bookmark_removed">Bookmark dihapus</string>
+    <string name="snackbar_bookmark_invalid">Hanya halaman HTTP/HTTPS valid yang dapat di-bookmark</string>
+    <string name="snackbar_data_cleared">Data penjelajahan terpilih telah dihapus</string>
+    <string name="snackbar_settings_reset">Pengaturan dikembalikan ke default</string>
 
     <!-- Banner Blokir Kebijakan / Alamat Tidak Valid -->
     <string name="blocked_scheme_title">Skema berbahaya diblokir</string>
@@ -173,7 +260,7 @@
     <string name="external_app_action_open">Buka Aplikasi</string>
     <string name="external_app_action_open_fallback">Buka di Browser</string>
 
-    <!-- Dialog Izin Web (Jujur Fase 1–3) -->
+    <!-- Dialog Izin Web (Jujur Fase 1–4) -->
     <string name="permission_title">Permintaan izin situs</string>
     <string name="permission_desc">Origin %1$s meminta akses: %2$s.</string>
     <string name="permission_phase1_honest_note">Pada build tahap ini, izin perangkat keras Android (kamera, mikrofon, lokasi) sengaja belum diaktifkan demi prinsip least-privilege. Permintaan hanya dapat ditolak secara aman.</string>

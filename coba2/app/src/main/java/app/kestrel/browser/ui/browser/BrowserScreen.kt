@@ -85,19 +85,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.kestrel.browser.R
+import app.kestrel.browser.core.model.AppThemePreference
 import app.kestrel.browser.core.model.ConnectionSecurityState
+import app.kestrel.browser.core.model.SearchEnginePreset
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
+import app.kestrel.browser.core.model.ToolbarPosition
 import app.kestrel.browser.core.model.UrlWarnings
 import app.kestrel.browser.engine.contract.BlockedNotice
+import app.kestrel.browser.engine.contract.ClearBrowsingDataOptions
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
 import app.kestrel.browser.engine.contract.WebTabSession
+import app.kestrel.browser.ui.library.LibrarySegment
+import app.kestrel.browser.ui.library.LibrarySheet
+import app.kestrel.browser.ui.overlays.ClearBrowsingDataDialog
 import app.kestrel.browser.ui.overlays.EngineErrorInterstitial
 import app.kestrel.browser.ui.overlays.ExternalAppConfirmDialog
 import app.kestrel.browser.ui.overlays.InsecureHttpInterstitial
 import app.kestrel.browser.ui.overlays.PermissionPromptDialog
 import app.kestrel.browser.ui.overlays.SiteInfoSheet
 import app.kestrel.browser.ui.overlays.SslErrorInterstitial
+import app.kestrel.browser.ui.settings.SettingsScreen
 import app.kestrel.browser.ui.tabs.TabSwitcherSheet
 import app.kestrel.browser.ui.theme.KestrelThemeDefaults
 
@@ -119,11 +127,35 @@ fun BrowserScreen(
     onSelectTab: (TabId) -> Unit,
     onCloseTab: (TabId) -> Unit,
     onBurnPrivateTabs: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenLibrarySheet: () -> Unit,
+    onCloseLibrarySheet: () -> Unit,
+    onSelectLibrarySegment: (LibrarySegment) -> Unit,
+    onOpenUrlFromLibrary: (String) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
+    onDeleteHistoryEntry: (Long) -> Unit,
+    onOpenSettingsScreen: () -> Unit,
+    onCloseSettingsScreen: () -> Unit,
+    onOpenClearDataDialog: () -> Unit,
+    onCloseClearDataDialog: () -> Unit,
+    onConfirmClearBrowsingData: (ClearBrowsingDataOptions) -> Unit,
+    onSelectTheme: (AppThemePreference) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onSelectToolbarPosition: (ToolbarPosition) -> Unit,
+    onSelectSearchEngine: (SearchEnginePreset) -> Unit,
+    onToggleHttpsFirst: (Boolean) -> Unit,
+    onToggleStrictLocalHttpConfirm: (Boolean) -> Unit,
+    onToggleShieldGlobal: (Boolean) -> Unit,
+    onToggleBlockThirdPartyCookies: (Boolean) -> Unit,
+    onToggleJavaScript: (Boolean) -> Unit,
+    onToggleSafeBrowsing: (Boolean) -> Unit,
+    onToggleStripTrackingOnShare: (Boolean) -> Unit,
+    onResetSettingsDefaults: () -> Unit,
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onHomeClick: () -> Unit,
-    onCopyCleanUrl: () -> Unit,
-    onShareCleanUrl: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onShareUrl: () -> Unit,
     onConfirmExternalLaunch: (Intent) -> Unit,
     onOpenFallbackUrl: (String) -> Unit,
     onExternalLaunchFailedOrNoHandler: () -> Unit,
@@ -132,6 +164,7 @@ fun BrowserScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val snapshot = uiState.tabSnapshot
+    val prefs = uiState.userPreferences
 
     val activeSnackbar = uiState.snackbarEvent
     val snackbarMessage = activeSnackbar?.let { stringResource(it.messageResId) }
@@ -142,6 +175,12 @@ fun BrowserScreen(
         }
     }
 
+    val hasFullScreenOverlay =
+        uiState.isSettingsScreenOpen ||
+            uiState.isLibrarySheetOpen ||
+            uiState.isTabSwitcherOpen ||
+            uiState.isSiteInfoSheetOpen
+
     Box(modifier = modifier.fillMaxSize()) {
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -149,28 +188,60 @@ fun BrowserScreen(
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideLayout = maxWidth >= 600.dp
+                val useTopToolbar = isWideLayout || prefs.toolbarPosition == ToolbarPosition.TOP
 
                 Column(modifier = Modifier.fillMaxSize()) {
-                    if (isWideLayout) {
-                        TopBrowserToolbar(
-                            uiState = uiState,
-                            onOmniboxFocusChanged = onOmniboxFocusChanged,
-                            onOmniboxTextChanged = onOmniboxTextChanged,
-                            onSubmitOmnibox = onSubmitOmnibox,
-                            onOpenSiteInfoSheet = onOpenSiteInfoSheet,
-                            onReloadOrStop = {
-                                if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
-                            },
-                            onBackClick = onBackClick,
-                            onForwardClick = onForwardClick,
-                            onHomeClick = onHomeClick,
-                            onOpenTabSwitcher = onOpenTabSwitcher,
-                            onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
-                            onCreateNewTab = onCreateNewTab,
-                            onBurnPrivateTabs = onBurnPrivateTabs,
-                            onCopyCleanUrl = onCopyCleanUrl,
-                            onShareCleanUrl = onShareCleanUrl,
-                        )
+                    if (useTopToolbar) {
+                        if (isWideLayout) {
+                            WideTopBrowserToolbar(
+                                uiState = uiState,
+                                onOmniboxFocusChanged = onOmniboxFocusChanged,
+                                onOmniboxTextChanged = onOmniboxTextChanged,
+                                onSubmitOmnibox = onSubmitOmnibox,
+                                onOpenSiteInfoSheet = onOpenSiteInfoSheet,
+                                onReloadOrStop = {
+                                    if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
+                                },
+                                onBackClick = onBackClick,
+                                onForwardClick = onForwardClick,
+                                onHomeClick = onHomeClick,
+                                onOpenTabSwitcher = onOpenTabSwitcher,
+                                onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
+                                onCreateNewTab = onCreateNewTab,
+                                onBurnPrivateTabs = onBurnPrivateTabs,
+                                onToggleBookmark = onToggleBookmark,
+                                onOpenLibrarySheet = onOpenLibrarySheet,
+                                onOpenSettingsScreen = onOpenSettingsScreen,
+                                onOpenClearDataDialog = onOpenClearDataDialog,
+                                onCopyUrl = onCopyUrl,
+                                onShareUrl = onShareUrl,
+                            )
+                        } else {
+                            CompactBrowserToolbar(
+                                uiState = uiState,
+                                isTop = true,
+                                onOmniboxFocusChanged = onOmniboxFocusChanged,
+                                onOmniboxTextChanged = onOmniboxTextChanged,
+                                onSubmitOmnibox = onSubmitOmnibox,
+                                onOpenSiteInfoSheet = onOpenSiteInfoSheet,
+                                onReloadOrStop = {
+                                    if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
+                                },
+                                onBackClick = onBackClick,
+                                onForwardClick = onForwardClick,
+                                onHomeClick = onHomeClick,
+                                onOpenTabSwitcher = onOpenTabSwitcher,
+                                onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
+                                onCreateNewTab = onCreateNewTab,
+                                onBurnPrivateTabs = onBurnPrivateTabs,
+                                onToggleBookmark = onToggleBookmark,
+                                onOpenLibrarySheet = onOpenLibrarySheet,
+                                onOpenSettingsScreen = onOpenSettingsScreen,
+                                onOpenClearDataDialog = onOpenClearDataDialog,
+                                onCopyUrl = onCopyUrl,
+                                onShareUrl = onShareUrl,
+                            )
+                        }
                         BrowserProgressStrip(
                             isLoading = snapshot.isLoading,
                             progress = snapshot.progress,
@@ -183,7 +254,7 @@ fun BrowserScreen(
                             .fillMaxWidth()
                             .windowInsetsPadding(
                                 WindowInsets.safeDrawing.only(
-                                    if (isWideLayout) {
+                                    if (useTopToolbar) {
                                         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
                                     } else {
                                         WindowInsetsSides.Horizontal + WindowInsetsSides.Top
@@ -198,21 +269,24 @@ fun BrowserScreen(
                             onDismissBlockedNotice = { tabSession.dismissBlockedNotice() },
                         )
 
-                        SnackbarHost(
-                            hostState = snackbarHostState,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
+                        if (!hasFullScreenOverlay) {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
                     }
 
-                    if (!isWideLayout) {
+                    if (!useTopToolbar) {
                         BrowserProgressStrip(
                             isLoading = snapshot.isLoading,
                             progress = snapshot.progress,
                         )
-                        BottomBrowserToolbar(
+                        CompactBrowserToolbar(
                             uiState = uiState,
+                            isTop = false,
                             onOmniboxFocusChanged = onOmniboxFocusChanged,
                             onOmniboxTextChanged = onOmniboxTextChanged,
                             onSubmitOmnibox = onSubmitOmnibox,
@@ -227,8 +301,12 @@ fun BrowserScreen(
                             onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
                             onCreateNewTab = onCreateNewTab,
                             onBurnPrivateTabs = onBurnPrivateTabs,
-                            onCopyCleanUrl = onCopyCleanUrl,
-                            onShareCleanUrl = onShareCleanUrl,
+                            onToggleBookmark = onToggleBookmark,
+                            onOpenLibrarySheet = onOpenLibrarySheet,
+                            onOpenSettingsScreen = onOpenSettingsScreen,
+                            onOpenClearDataDialog = onOpenClearDataDialog,
+                            onCopyUrl = onCopyUrl,
+                            onShareUrl = onShareUrl,
                         )
                     }
                 }
@@ -239,9 +317,12 @@ fun BrowserScreen(
             SiteInfoSheet(
                 snapshot = snapshot,
                 isDocumentStartScriptSupported = uiState.isDocumentStartScriptSupported,
+                thirdPartyCookiesBlocked = prefs.thirdPartyCookiesBlocked,
+                javaScriptEnabled = prefs.javaScriptEnabled,
+                stripTrackingParamsOnShare = prefs.stripTrackingParamsOnShare,
                 onToggleShield = onToggleShieldForSite,
-                onCopyCleanUrl = {
-                    onCopyCleanUrl()
+                onCopyUrl = {
+                    onCopyUrl()
                     onCloseSiteInfoSheet()
                 },
                 onDismiss = onCloseSiteInfoSheet,
@@ -260,6 +341,58 @@ fun BrowserScreen(
                 onDismiss = onCloseTabSwitcher,
             )
         }
+
+        if (uiState.isLibrarySheetOpen) {
+            LibrarySheet(
+                selectedSegment = uiState.librarySegment,
+                bookmarks = uiState.bookmarks,
+                historyEntries = uiState.historyEntries,
+                isPrivateSession = uiState.isPrivateModeActive,
+                onSelectSegment = onSelectLibrarySegment,
+                onOpenUrl = onOpenUrlFromLibrary,
+                onDeleteBookmark = onDeleteBookmark,
+                onDeleteHistoryEntry = onDeleteHistoryEntry,
+                onDismiss = onCloseLibrarySheet,
+            )
+        }
+
+        if (uiState.isSettingsScreenOpen) {
+            SettingsScreen(
+                preferences = prefs,
+                onSelectTheme = onSelectTheme,
+                onToggleDynamicColor = onToggleDynamicColor,
+                onSelectToolbarPosition = onSelectToolbarPosition,
+                onSelectSearchEngine = onSelectSearchEngine,
+                onToggleHttpsFirst = onToggleHttpsFirst,
+                onToggleStrictLocalHttpConfirm = onToggleStrictLocalHttpConfirm,
+                onToggleShieldGlobal = onToggleShieldGlobal,
+                onToggleBlockThirdPartyCookies = onToggleBlockThirdPartyCookies,
+                onToggleJavaScript = onToggleJavaScript,
+                onToggleSafeBrowsing = onToggleSafeBrowsing,
+                onToggleStripTrackingOnShare = onToggleStripTrackingOnShare,
+                onOpenClearDataDialog = onOpenClearDataDialog,
+                onConfirmResetDefaults = onResetSettingsDefaults,
+                onClose = onCloseSettingsScreen,
+            )
+        }
+
+        if (hasFullScreenOverlay) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
+
+    if (uiState.isClearDataDialogOpen) {
+        ClearBrowsingDataDialog(
+            privateTabCount = uiState.tabManagerSnapshot.privateTabCount,
+            onConfirmClear = onConfirmClearBrowsingData,
+            onDismiss = onCloseClearDataDialog,
+        )
     }
 
     snapshot.pendingExternalApp?.let { externalPrompt ->
@@ -301,6 +434,7 @@ private fun BrowserContentArea(
             StartPageContent(
                 sessionType = snapshot.sessionType,
                 isPrivateProfileIsolated = snapshot.isPrivateProfileIsolated,
+                searchEngineName = uiState.userPreferences.searchEngine.displayName,
                 providerPackage = uiState.webViewProviderPackage,
                 versionName = uiState.webViewVersionName,
                 onSearchBoxClick = onFocusOmnibox,
@@ -398,6 +532,7 @@ private fun AndroidWebViewContainer(
 private fun StartPageContent(
     sessionType: SessionType,
     isPrivateProfileIsolated: Boolean,
+    searchEngineName: String,
     providerPackage: String?,
     versionName: String?,
     onSearchBoxClick: () -> Unit,
@@ -542,7 +677,7 @@ private fun StartPageContent(
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = stringResource(R.string.start_page_search_prompt),
+                        text = stringResource(R.string.start_page_search_prompt, searchEngineName),
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -582,8 +717,9 @@ private fun BrowserProgressStrip(
 }
 
 @Composable
-private fun BottomBrowserToolbar(
+private fun CompactBrowserToolbar(
     uiState: BrowserUiState,
+    isTop: Boolean,
     onOmniboxFocusChanged: (Boolean) -> Unit,
     onOmniboxTextChanged: (String) -> Unit,
     onSubmitOmnibox: () -> Unit,
@@ -596,10 +732,16 @@ private fun BottomBrowserToolbar(
     onOverflowMenuOpenChanged: (Boolean) -> Unit,
     onCreateNewTab: (SessionType) -> Unit,
     onBurnPrivateTabs: () -> Unit,
-    onCopyCleanUrl: () -> Unit,
-    onShareCleanUrl: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenLibrarySheet: () -> Unit,
+    onOpenSettingsScreen: () -> Unit,
+    onOpenClearDataDialog: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onShareUrl: () -> Unit,
 ) {
     val snapshot = uiState.tabSnapshot
+    val verticalInsetSide = if (isTop) WindowInsetsSides.Top else WindowInsetsSides.Bottom
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
@@ -609,9 +751,7 @@ private fun BottomBrowserToolbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(
-                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
-                    ),
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + verticalInsetSide),
                 )
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -650,8 +790,7 @@ private fun BottomBrowserToolbar(
                 )
 
                 OverflowMenuAnchor(
-                    snapshot = snapshot,
-                    privateTabCount = uiState.tabManagerSnapshot.privateTabCount,
+                    uiState = uiState,
                     expanded = uiState.isOverflowMenuOpen,
                     showNavigationItems = true,
                     onExpandedChange = onOverflowMenuOpenChanged,
@@ -661,8 +800,12 @@ private fun BottomBrowserToolbar(
                     onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                     onCreateNewTab = onCreateNewTab,
                     onBurnPrivateTabs = onBurnPrivateTabs,
-                    onCopyCleanUrl = onCopyCleanUrl,
-                    onShareCleanUrl = onShareCleanUrl,
+                    onToggleBookmark = onToggleBookmark,
+                    onOpenLibrarySheet = onOpenLibrarySheet,
+                    onOpenSettingsScreen = onOpenSettingsScreen,
+                    onOpenClearDataDialog = onOpenClearDataDialog,
+                    onCopyUrl = onCopyUrl,
+                    onShareUrl = onShareUrl,
                 )
             }
         }
@@ -670,7 +813,7 @@ private fun BottomBrowserToolbar(
 }
 
 @Composable
-private fun TopBrowserToolbar(
+private fun WideTopBrowserToolbar(
     uiState: BrowserUiState,
     onOmniboxFocusChanged: (Boolean) -> Unit,
     onOmniboxTextChanged: (String) -> Unit,
@@ -684,8 +827,12 @@ private fun TopBrowserToolbar(
     onOverflowMenuOpenChanged: (Boolean) -> Unit,
     onCreateNewTab: (SessionType) -> Unit,
     onBurnPrivateTabs: () -> Unit,
-    onCopyCleanUrl: () -> Unit,
-    onShareCleanUrl: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenLibrarySheet: () -> Unit,
+    onOpenSettingsScreen: () -> Unit,
+    onOpenClearDataDialog: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onShareUrl: () -> Unit,
 ) {
     val snapshot = uiState.tabSnapshot
     Surface(
@@ -769,8 +916,7 @@ private fun TopBrowserToolbar(
             )
 
             OverflowMenuAnchor(
-                snapshot = snapshot,
-                privateTabCount = uiState.tabManagerSnapshot.privateTabCount,
+                uiState = uiState,
                 expanded = uiState.isOverflowMenuOpen,
                 showNavigationItems = false,
                 onExpandedChange = onOverflowMenuOpenChanged,
@@ -780,8 +926,12 @@ private fun TopBrowserToolbar(
                 onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                 onCreateNewTab = onCreateNewTab,
                 onBurnPrivateTabs = onBurnPrivateTabs,
-                onCopyCleanUrl = onCopyCleanUrl,
-                onShareCleanUrl = onShareCleanUrl,
+                onToggleBookmark = onToggleBookmark,
+                onOpenLibrarySheet = onOpenLibrarySheet,
+                onOpenSettingsScreen = onOpenSettingsScreen,
+                onOpenClearDataDialog = onOpenClearDataDialog,
+                onCopyUrl = onCopyUrl,
+                onShareUrl = onShareUrl,
             )
         }
     }
@@ -1120,8 +1270,7 @@ private fun OmniboxBar(
 
 @Composable
 private fun OverflowMenuAnchor(
-    snapshot: TabNavigationSnapshot,
-    privateTabCount: Int,
+    uiState: BrowserUiState,
     expanded: Boolean,
     showNavigationItems: Boolean,
     onExpandedChange: (Boolean) -> Unit,
@@ -1131,10 +1280,17 @@ private fun OverflowMenuAnchor(
     onOpenSiteInfoSheet: () -> Unit,
     onCreateNewTab: (SessionType) -> Unit,
     onBurnPrivateTabs: () -> Unit,
-    onCopyCleanUrl: () -> Unit,
-    onShareCleanUrl: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenLibrarySheet: () -> Unit,
+    onOpenSettingsScreen: () -> Unit,
+    onOpenClearDataDialog: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onShareUrl: () -> Unit,
 ) {
-    val hasShareableUrl = !snapshot.isOnStartPage &&
+    val snapshot = uiState.tabSnapshot
+    val privateTabCount = uiState.tabManagerSnapshot.privateTabCount
+    val stripTracking = uiState.userPreferences.stripTrackingParamsOnShare
+    val hasValidWebUrl = !snapshot.isOnStartPage &&
         (snapshot.currentUrl.startsWith("https://") || snapshot.currentUrl.startsWith("http://"))
 
     Box {
@@ -1250,6 +1406,49 @@ private fun OverflowMenuAnchor(
             }
 
             DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(
+                            if (uiState.isCurrentPageBookmarked) {
+                                R.string.menu_bookmark_remove
+                            } else {
+                                R.string.menu_bookmark_add
+                            },
+                        ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(
+                            if (uiState.isCurrentPageBookmarked) {
+                                R.drawable.ic_bookmark
+                            } else {
+                                R.drawable.ic_bookmark_border
+                            },
+                        ),
+                        contentDescription = null,
+                    )
+                },
+                enabled = hasValidWebUrl,
+                onClick = {
+                    onExpandedChange(false)
+                    onToggleBookmark()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.menu_library)) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_history),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onOpenLibrarySheet()
+                },
+            )
+            DropdownMenuItem(
                 text = { Text(text = stringResource(R.string.menu_site_info)) },
                 leadingIcon = {
                     Icon(
@@ -1264,31 +1463,72 @@ private fun OverflowMenuAnchor(
                 },
             )
             DropdownMenuItem(
-                text = { Text(text = stringResource(R.string.menu_copy_clean_url)) },
+                text = {
+                    Text(
+                        text = stringResource(
+                            if (stripTracking) R.string.menu_copy_clean_url else R.string.menu_copy_url,
+                        ),
+                    )
+                },
                 leadingIcon = {
                     Icon(
                         painter = painterResource(R.drawable.ic_content_copy),
                         contentDescription = null,
                     )
                 },
-                enabled = hasShareableUrl,
+                enabled = hasValidWebUrl,
                 onClick = {
                     onExpandedChange(false)
-                    onCopyCleanUrl()
+                    onCopyUrl()
                 },
             )
             DropdownMenuItem(
-                text = { Text(text = stringResource(R.string.menu_share_clean_url)) },
+                text = {
+                    Text(
+                        text = stringResource(
+                            if (stripTracking) R.string.menu_share_clean_url else R.string.menu_share_url,
+                        ),
+                    )
+                },
                 leadingIcon = {
                     Icon(
                         painter = painterResource(R.drawable.ic_share),
                         contentDescription = null,
                     )
                 },
-                enabled = hasShareableUrl,
+                enabled = hasValidWebUrl,
                 onClick = {
                     onExpandedChange(false)
-                    onShareCleanUrl()
+                    onShareUrl()
+                },
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.menu_clear_data)) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onOpenClearDataDialog()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.menu_settings)) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_settings),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onOpenSettingsScreen()
                 },
             )
         }

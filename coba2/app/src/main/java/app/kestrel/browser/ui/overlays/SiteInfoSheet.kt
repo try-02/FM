@@ -1,6 +1,5 @@
 package app.kestrel.browser.ui.overlays
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,14 +56,17 @@ import app.kestrel.browser.ui.theme.KestrelThemeDefaults
 
 /**
  * Sheet bawah native Compose untuk Info Situs, status TLS, toggle Kestrel Shield per-situs,
- * daftar tracker terblokir di RAM, dan ringkasan perlindungan jujur (tanpa ExperimentalMaterial3Api).
+ * daftar tracker terblokir di RAM, dan ringkasan perlindungan jujur sesuai pengaturan aktif.
  */
 @Composable
 fun SiteInfoSheet(
     snapshot: TabNavigationSnapshot,
     isDocumentStartScriptSupported: Boolean,
+    thirdPartyCookiesBlocked: Boolean,
+    javaScriptEnabled: Boolean,
+    stripTrackingParamsOnShare: Boolean,
     onToggleShield: (Boolean) -> Unit,
-    onCopyCleanUrl: () -> Unit,
+    onCopyUrl: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -163,7 +165,6 @@ fun SiteInfoSheet(
                         .background(MaterialTheme.colorScheme.outlineVariant),
                 )
 
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -323,7 +324,10 @@ fun SiteInfoSheet(
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                    ),
                                 ) {
                                     Text(
                                         text = domain,
@@ -356,7 +360,7 @@ fun SiteInfoSheet(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Bagian 4: Ringkasan Perlindungan Aktif (jujur & baca-saja)
+                // Bagian 4: Ringkasan Perlindungan Aktif (jujur sesuai pengaturan pengguna)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = stringResource(R.string.site_info_protections_header),
@@ -365,7 +369,13 @@ fun SiteInfoSheet(
                     )
 
                     val protectionLines = listOf(
-                        stringResource(R.string.site_info_protection_cookies),
+                        stringResource(
+                            if (thirdPartyCookiesBlocked) {
+                                R.string.site_info_protection_cookies_blocked
+                            } else {
+                                R.string.site_info_protection_cookies_allowed
+                            },
+                        ),
                         stringResource(
                             if (snapshot.isShieldActiveForSite) {
                                 R.string.site_info_protection_gpc_header_active
@@ -380,7 +390,13 @@ fun SiteInfoSheet(
                                 R.string.site_info_protection_gpc_js_unsupported
                             },
                         ),
-                        stringResource(R.string.site_info_protection_js_hardened),
+                        stringResource(
+                            if (javaScriptEnabled) {
+                                R.string.site_info_protection_js_enabled
+                            } else {
+                                R.string.site_info_protection_js_disabled
+                            },
+                        ),
                     )
 
                     Surface(
@@ -411,7 +427,7 @@ fun SiteInfoSheet(
                     val canCopy = snapshot.currentUrl.startsWith("https://") ||
                         snapshot.currentUrl.startsWith("http://")
                     OutlinedButton(
-                        onClick = onCopyCleanUrl,
+                        onClick = onCopyUrl,
                         enabled = canCopy,
                         modifier = Modifier
                             .weight(1f)
@@ -424,7 +440,13 @@ fun SiteInfoSheet(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.site_info_action_copy_clean),
+                            text = stringResource(
+                                if (stripTrackingParamsOnShare) {
+                                    R.string.site_info_action_copy_clean
+                                } else {
+                                    R.string.site_info_action_copy_raw
+                                },
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

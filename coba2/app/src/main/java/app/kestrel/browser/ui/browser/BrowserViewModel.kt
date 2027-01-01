@@ -6,13 +6,21 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.kestrel.browser.R
 import app.kestrel.browser.core.di.AppContainer
+import app.kestrel.browser.core.model.AppThemePreference
+import app.kestrel.browser.core.model.SearchEnginePreset
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
+import app.kestrel.browser.core.model.ToolbarPosition
+import app.kestrel.browser.core.model.UserPreferences
 import app.kestrel.browser.core.url.UrlSanitizer
+import app.kestrel.browser.data.db.BookmarkEntity
+import app.kestrel.browser.data.db.HistoryEntity
+import app.kestrel.browser.engine.contract.ClearBrowsingDataOptions
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
 import app.kestrel.browser.engine.contract.WebTabSession
 import app.kestrel.browser.engine.tab.TabManager
 import app.kestrel.browser.engine.tab.TabManagerSnapshot
+import app.kestrel.browser.ui.library.LibrarySegment
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,12 +41,20 @@ data class BrowserSnackbarEvent(
 data class BrowserUiState(
     val tabSnapshot: TabNavigationSnapshot,
     val tabManagerSnapshot: TabManagerSnapshot,
+    val userPreferences: UserPreferences = UserPreferences(),
+    val bookmarks: List<BookmarkEntity> = emptyList(),
+    val historyEntries: List<HistoryEntity> = emptyList(),
+    val isCurrentPageBookmarked: Boolean = false,
     val isOmniboxFocused: Boolean = false,
     val omniboxText: String = "",
     val isOverflowMenuOpen: Boolean = false,
     val isSiteInfoSheetOpen: Boolean = false,
     val isTabSwitcherOpen: Boolean = false,
     val tabSwitcherSegment: SessionType = SessionType.NORMAL,
+    val isLibrarySheetOpen: Boolean = false,
+    val librarySegment: LibrarySegment = LibrarySegment.BOOKMARKS,
+    val isSettingsScreenOpen: Boolean = false,
+    val isClearDataDialogOpen: Boolean = false,
     val snackbarEvent: BrowserSnackbarEvent? = null,
     val webViewProviderPackage: String? = null,
     val webViewVersionName: String? = null,
@@ -58,7 +74,10 @@ data class BrowserUiState(
         }
 
     val canHandleBackInternally: Boolean
-        get() = isTabSwitcherOpen ||
+        get() = isClearDataDialogOpen ||
+            isSettingsScreenOpen ||
+            isLibrarySheetOpen ||
+            isTabSwitcherOpen ||
             isOverflowMenuOpen ||
             isSiteInfoSheetOpen ||
             tabSnapshot.pendingExternalApp != null ||
@@ -85,6 +104,7 @@ class BrowserViewModel(
         BrowserUiState(
             tabSnapshot = tabManager.activeSession.state.value,
             tabManagerSnapshot = tabManager.state.value,
+            userPreferences = appContainer.currentPreferences.value,
             tabSwitcherSegment = tabManager.state.value.activeSessionType,
         ),
     )
@@ -101,6 +121,29 @@ class BrowserViewModel(
                     webViewVersionName = capabilities.versionName,
                     isDocumentStartScriptSupported = capabilities.documentStartScript,
                 )
+            }
+        }
+
+        viewModelScope.launch {
+            appContainer.currentPreferences.collect { prefs ->
+                _uiState.update { it.copy(userPreferences = prefs) }
+            }
+        }
+
+        viewModelScope.launch {
+            appContainer.dataRepository.observeBookmarks().collect { bookmarks ->
+                _uiState.update { current ->
+                    current.copy(
+                        bookmarks = bookmarks,
+                        isCurrentPageBookmarked = computeIsBookmarked(current.tabSnapshot, bookmarks),
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            appContainer.dataRepository.observeRecentHistory().collect { history ->
+                _uiState.update { it.copy(historyEntries = history) }
             }
         }
 
@@ -130,6 +173,7 @@ class BrowserViewModel(
                         current.copy(
                             tabSnapshot = tabSnap,
                             tabManagerSnapshot = mgrSnap,
+                            isCurrentPageBookmarked = computeIsBookmarked(tabSnap, current.bookmarks),
                             isOmniboxFocused = stillFocused,
                             omniboxText = nextOmniboxText,
                             isOverflowMenuOpen = if (tabChanged) false else current.isOverflowMenuOpen,
@@ -181,13 +225,12 @@ class BrowserViewModel(
         activeTabSession.loadInput(raw)
     }
 
-    /**
-     * Deep link eksternal masuk (ACTION_VIEW) selalu dibuka di tab NORMAL baru
-     * agar tidak pernah membajak sesi PRIVATE yang sedang aktif.
-     */
     fun handleIncomingIntentUrl(url: String) {
         _uiState.update {
             it.copy(
+                isClearDataDialogOpen = false,
+                isSettingsScreenOpen = false,
+                isLibrarySheetOpen = false,
                 isTabSwitcherOpen = false,
                 isSiteInfoSheetOpen = false,
                 isOmniboxFocused = false,
@@ -292,8 +335,207 @@ class BrowserViewModel(
         emitSnackbar(R.string.snackbar_private_burned)
     }
 
-    fun prepareCleanUrlForCopyOrShare(): String? {
-        val snapshot = _uiState.value.tabSnapshot
+    fun toggleCurrentPageBookmark() {
+        val current = _uiState.value
+        val snapshot = current.tabSnapshot
+        if (snapshot.isOnStartPage || snapshot.currentUrl.isBlank()) {
+            emitSnackbar(R.string.snackbar_bookmark_invalid)
+            return
+        }
+        val cleanUrl = UrlSanitizer.sanitizeIncomingExternalUrl(snapshot.currentUrl)
+        if (cleanUrl == null) {
+            emitSnackbar(R.string.snackbar_bookmark_invalid)
+            return
+        }
+
+        if (current.isCurrentPageBookmarked) {
+            viewModelScope.launch(appContainer.dispatchers.io) {
+                appContainer.dataRepository.removeBookmarkByUrl(cleanUrl)
+            }
+            emitSnackbar(R.string.snackbar_bookmark_removed)
+        } else {
+            val title = snapshot.title.ifBlank { snapshot.displayHost }
+            val nowMillis = System.currentTimeMillis()
+            viewModelScope.launch(appContainer.dispatchers.io) {
+                appContainer.dataRepository.addOrUpdateBookmark(
+                    rawUrl = cleanUrl,
+                    rawTitle = title,
+                    nowMillis = nowMillis,
+                )
+            }
+            emitSnackbar(R.string.snackbar_bookmark_saved)
+        }
+    }
+
+    fun openLibrarySheet(segment: LibrarySegment = LibrarySegment.BOOKMARKS) {
+        _uiState.update {
+            it.copy(
+                isLibrarySheetOpen = true,
+                librarySegment = segment,
+                isOverflowMenuOpen = false,
+                isSiteInfoSheetOpen = false,
+                isTabSwitcherOpen = false,
+                isOmniboxFocused = false,
+            )
+        }
+    }
+
+    fun closeLibrarySheet() {
+        _uiState.update { it.copy(isLibrarySheetOpen = false) }
+    }
+
+    fun selectLibrarySegment(segment: LibrarySegment) {
+        _uiState.update { it.copy(librarySegment = segment) }
+    }
+
+    fun openUrlFromLibrary(url: String) {
+        _uiState.update {
+            it.copy(
+                isLibrarySheetOpen = false,
+                isOmniboxFocused = false,
+                isOverflowMenuOpen = false,
+            )
+        }
+        activeTabSession.loadUrlDirect(url)
+    }
+
+    fun deleteBookmark(id: Long) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.dataRepository.removeBookmarkById(id)
+        }
+    }
+
+    fun deleteHistoryEntry(id: Long) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.dataRepository.removeHistoryEntry(id)
+        }
+    }
+
+    fun openSettingsScreen() {
+        _uiState.update {
+            it.copy(
+                isSettingsScreenOpen = true,
+                isOverflowMenuOpen = false,
+                isSiteInfoSheetOpen = false,
+                isTabSwitcherOpen = false,
+                isLibrarySheetOpen = false,
+                isOmniboxFocused = false,
+            )
+        }
+    }
+
+    fun closeSettingsScreen() {
+        _uiState.update { it.copy(isSettingsScreenOpen = false) }
+    }
+
+    fun openClearDataDialog() {
+        _uiState.update {
+            it.copy(
+                isClearDataDialogOpen = true,
+                isOverflowMenuOpen = false,
+                isSiteInfoSheetOpen = false,
+            )
+        }
+    }
+
+    fun closeClearDataDialog() {
+        _uiState.update { it.copy(isClearDataDialogOpen = false) }
+    }
+
+    fun confirmClearBrowsingData(options: ClearBrowsingDataOptions) {
+        _uiState.update { current ->
+            current.copy(
+                isClearDataDialogOpen = false,
+                isTabSwitcherOpen = if (options.clearPrivateTabs) false else current.isTabSwitcherOpen,
+                tabSwitcherSegment = if (options.clearPrivateTabs) {
+                    SessionType.NORMAL
+                } else {
+                    current.tabSwitcherSegment
+                },
+            )
+        }
+        viewModelScope.launch {
+            appContainer.clearBrowsingData(options)
+            emitSnackbar(R.string.snackbar_data_cleared)
+        }
+    }
+
+    fun setThemePreference(theme: AppThemePreference) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setTheme(theme)
+        }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setDynamicColorEnabled(enabled)
+        }
+    }
+
+    fun setToolbarPosition(position: ToolbarPosition) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setToolbarPosition(position)
+        }
+    }
+
+    fun setSearchEngine(preset: SearchEnginePreset) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setSearchEngine(preset)
+        }
+    }
+
+    fun setHttpsFirstEnabled(enabled: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setHttpsFirstEnabled(enabled)
+        }
+    }
+
+    fun setStrictLocalHttpConfirm(enabled: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setStrictLocalHttpConfirm(enabled)
+        }
+    }
+
+    fun setShieldEnabledGlobally(enabled: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setShieldEnabledGlobally(enabled)
+        }
+    }
+
+    fun setThirdPartyCookiesBlocked(blocked: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setThirdPartyCookiesBlocked(blocked)
+        }
+    }
+
+    fun setJavaScriptEnabled(enabled: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setJavaScriptEnabled(enabled)
+        }
+    }
+
+    fun setSafeBrowsingEnabled(enabled: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setSafeBrowsingEnabled(enabled)
+        }
+    }
+
+    fun setStripTrackingParamsOnShare(strip: Boolean) {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.setStripTrackingParamsOnShare(strip)
+        }
+    }
+
+    fun resetSettingsToDefaults() {
+        viewModelScope.launch(appContainer.dispatchers.io) {
+            appContainer.preferencesRepository.resetToDefaults()
+            emitSnackbar(R.string.snackbar_settings_reset)
+        }
+    }
+
+    fun prepareUrlForCopyOrShare(): String? {
+        val current = _uiState.value
+        val snapshot = current.tabSnapshot
         if (snapshot.isOnStartPage || snapshot.currentUrl.isBlank()) {
             emitSnackbar(R.string.snackbar_url_not_shareable)
             return null
@@ -303,11 +545,18 @@ class BrowserViewModel(
             emitSnackbar(R.string.snackbar_url_not_shareable)
             return null
         }
-        return UrlSanitizer.stripCommonTrackingParams(validated)
+        return if (current.userPreferences.stripTrackingParamsOnShare) {
+            UrlSanitizer.stripCommonTrackingParams(validated)
+        } else {
+            validated
+        }
     }
 
     fun notifyUrlCopied() {
-        emitSnackbar(R.string.snackbar_url_copied)
+        val stripped = _uiState.value.userPreferences.stripTrackingParamsOnShare
+        emitSnackbar(
+            if (stripped) R.string.snackbar_url_copied else R.string.snackbar_url_copied_raw,
+        )
     }
 
     fun notifyExternalAppLaunchFailed() {
@@ -336,18 +585,27 @@ class BrowserViewModel(
     }
 
     /**
-     * Prioritas Back sesuai UI_UX_DESIGN.md §6:
-     * 1. Tutup Tab Switcher / Overflow Menu / SiteInfoSheet / External App / Permission / Blocked Banner
-     * 2. Lepas fokus Omnibox
-     * 3. Batalkan SSL/HTTP interstitial atau mundur riwayat WebView
-     * 4. Kembali ke Start Page tab aktif
-     * 5. Return false agar Predictive Back sistem keluar dari Start Page
+     * Prioritas Back sesuai UI_UX_DESIGN.md §6 + Fase 4:
+     * ClearDataDialog -> Settings -> Library -> TabSwitcher -> OverflowMenu -> SiteInfoSheet ->
+     * ExternalApp -> Permission -> BlockedBanner -> Omnibox -> WebView goBack -> StartPage -> false (Exit).
      */
     fun handleBackPressed(): Boolean {
         val current = _uiState.value
         val snapshot = current.tabSnapshot
         val session = activeTabSession
 
+        if (current.isClearDataDialogOpen) {
+            closeClearDataDialog()
+            return true
+        }
+        if (current.isSettingsScreenOpen) {
+            closeSettingsScreen()
+            return true
+        }
+        if (current.isLibrarySheetOpen) {
+            closeLibrarySheet()
+            return true
+        }
         if (current.isTabSwitcherOpen) {
             closeTabSwitcher()
             return true
@@ -396,6 +654,15 @@ class BrowserViewModel(
 
     override fun onCleared() {
         super.onCleared()
+    }
+
+    private fun computeIsBookmarked(
+        snapshot: TabNavigationSnapshot,
+        bookmarks: List<BookmarkEntity>,
+    ): Boolean {
+        if (snapshot.isOnStartPage || snapshot.currentUrl.isBlank()) return false
+        val cleanUrl = UrlSanitizer.sanitizeIncomingExternalUrl(snapshot.currentUrl) ?: return false
+        return bookmarks.any { it.url == cleanUrl }
     }
 
     private fun emitSnackbar(@StringRes messageResId: Int) {

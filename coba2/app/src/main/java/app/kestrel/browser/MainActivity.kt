@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.kestrel.browser.core.model.AppThemePreference
 import app.kestrel.browser.security.IntentSanitizer
 import app.kestrel.browser.ui.browser.BrowserScreen
 import app.kestrel.browser.ui.browser.BrowserViewModel
@@ -63,12 +64,20 @@ class MainActivity : ComponentActivity() {
                 browserViewModel.handleBackPressed()
             }
 
+            val themeMode = if (isPrivateModeActive) {
+                KestrelThemeMode.PRIVATE
+            } else {
+                when (uiState.userPreferences.theme) {
+                    AppThemePreference.SYSTEM -> KestrelThemeMode.SYSTEM
+                    AppThemePreference.LIGHT -> KestrelThemeMode.LIGHT
+                    AppThemePreference.DARK -> KestrelThemeMode.DARK
+                    AppThemePreference.AMOLED -> KestrelThemeMode.AMOLED
+                }
+            }
+
             KestrelTheme(
-                themeMode = if (isPrivateModeActive) {
-                    KestrelThemeMode.PRIVATE
-                } else {
-                    KestrelThemeMode.SYSTEM
-                },
+                themeMode = themeMode,
+                dynamicColorEnabled = uiState.userPreferences.dynamicColorEnabled,
             ) {
                 BrowserScreen(
                     uiState = uiState,
@@ -87,11 +96,35 @@ class MainActivity : ComponentActivity() {
                     onSelectTab = browserViewModel::selectTab,
                     onCloseTab = browserViewModel::closeTab,
                     onBurnPrivateTabs = browserViewModel::burnPrivateTabs,
+                    onToggleBookmark = browserViewModel::toggleCurrentPageBookmark,
+                    onOpenLibrarySheet = { browserViewModel.openLibrarySheet() },
+                    onCloseLibrarySheet = browserViewModel::closeLibrarySheet,
+                    onSelectLibrarySegment = browserViewModel::selectLibrarySegment,
+                    onOpenUrlFromLibrary = browserViewModel::openUrlFromLibrary,
+                    onDeleteBookmark = browserViewModel::deleteBookmark,
+                    onDeleteHistoryEntry = browserViewModel::deleteHistoryEntry,
+                    onOpenSettingsScreen = browserViewModel::openSettingsScreen,
+                    onCloseSettingsScreen = browserViewModel::closeSettingsScreen,
+                    onOpenClearDataDialog = browserViewModel::openClearDataDialog,
+                    onCloseClearDataDialog = browserViewModel::closeClearDataDialog,
+                    onConfirmClearBrowsingData = browserViewModel::confirmClearBrowsingData,
+                    onSelectTheme = browserViewModel::setThemePreference,
+                    onToggleDynamicColor = browserViewModel::setDynamicColorEnabled,
+                    onSelectToolbarPosition = browserViewModel::setToolbarPosition,
+                    onSelectSearchEngine = browserViewModel::setSearchEngine,
+                    onToggleHttpsFirst = browserViewModel::setHttpsFirstEnabled,
+                    onToggleStrictLocalHttpConfirm = browserViewModel::setStrictLocalHttpConfirm,
+                    onToggleShieldGlobal = browserViewModel::setShieldEnabledGlobally,
+                    onToggleBlockThirdPartyCookies = browserViewModel::setThirdPartyCookiesBlocked,
+                    onToggleJavaScript = browserViewModel::setJavaScriptEnabled,
+                    onToggleSafeBrowsing = browserViewModel::setSafeBrowsingEnabled,
+                    onToggleStripTrackingOnShare = browserViewModel::setStripTrackingParamsOnShare,
+                    onResetSettingsDefaults = browserViewModel::resetSettingsToDefaults,
                     onBackClick = { browserViewModel.handleBackPressed() },
                     onForwardClick = { browserViewModel.activeTabSession.goForward() },
                     onHomeClick = { browserViewModel.activeTabSession.goToStartPage() },
-                    onCopyCleanUrl = { copyCleanCurrentUrl() },
-                    onShareCleanUrl = { shareCleanCurrentUrl() },
+                    onCopyUrl = { copyCurrentUrl() },
+                    onShareUrl = { shareCurrentUrl() },
                     onConfirmExternalLaunch = { externalIntent -> launchExternalIntent(externalIntent) },
                     onOpenFallbackUrl = browserViewModel::openFallbackWebUrlFromExternalPrompt,
                     onExternalLaunchFailedOrNoHandler = browserViewModel::notifyNoExternalAppHandler,
@@ -123,10 +156,10 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun copyCleanCurrentUrl() {
-        val cleanUrl = browserViewModel.prepareCleanUrlForCopyOrShare() ?: return
+    private fun copyCurrentUrl() {
+        val targetUrl = browserViewModel.prepareUrlForCopyOrShare() ?: return
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return
-        val clip = ClipData.newPlainText(getString(R.string.clipboard_url_label), cleanUrl)
+        val clip = ClipData.newPlainText(getString(R.string.clipboard_url_label), targetUrl)
         if (browserViewModel.uiState.value.isPrivateModeActive &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         ) {
@@ -138,11 +171,11 @@ class MainActivity : ComponentActivity() {
         browserViewModel.notifyUrlCopied()
     }
 
-    private fun shareCleanCurrentUrl() {
-        val cleanUrl = browserViewModel.prepareCleanUrlForCopyOrShare() ?: return
+    private fun shareCurrentUrl() {
+        val targetUrl = browserViewModel.prepareUrlForCopyOrShare() ?: return
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, cleanUrl)
+            putExtra(Intent.EXTRA_TEXT, targetUrl)
         }
         val chooser = Intent.createChooser(sendIntent, getString(R.string.share_url_chooser_title))
         try {
