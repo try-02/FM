@@ -59,7 +59,7 @@ jobs:
           for type in debug release; do
             src="app/build/outputs/apk/$type/app-$type.apk"
             if [ -f "$src" ]; then
-              cp "$src" "$RUNNER_TEMP/fmanager-$type-$GITHUB_RUN_NUMBER.apk"
+              cp "$src" "$RUNNER_TEMP/kestrel-$type-$GITHUB_RUN_NUMBER.apk"
             fi
           done
 
@@ -67,7 +67,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/fmanager-debug-${{ github.run_number }}.apk
+          path: ${{ runner.temp }}/kestrel-debug-${{ github.run_number }}.apk
           archive: false
           retention-days: 7
           if-no-files-found: warn
