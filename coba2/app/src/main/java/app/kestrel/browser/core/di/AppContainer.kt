@@ -43,8 +43,7 @@ class AppContainer(
     private val _webNewTabEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val webNewTabEvents: SharedFlow<Unit> = _webNewTabEvents.asSharedFlow()
 
-    lateinit var tabManager: TabManager
-        private set
+    val tabManager: TabManager
 
     init {
         tabManager = TabManager(
@@ -65,7 +64,6 @@ class AppContainer(
     }
 
     private fun handleOpenNewTab(safeUrl: String, requestedType: SessionType) {
-        if (!::tabManager.isInitialized) return
         tabManager.createTab(
             sessionType = requestedType,
             initialUrl = safeUrl,
