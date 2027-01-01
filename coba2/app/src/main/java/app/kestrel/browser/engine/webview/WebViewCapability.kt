@@ -10,6 +10,10 @@ import app.kestrel.browser.core.model.WebCapabilitySnapshot
 /**
  * Runtime detection untuk fitur androidx.webkit:1.18.0.
  * Seluruh pemanggilan API modern WebView wajib dilindungi snapshot kemampuan ini.
+ *
+ * Catatan Safe Browsing: `WebViewCompat.startSafeBrowsing` sudah deprecated di AndroidX WebKit
+ * modern karena inisialisasi Safe Browsing berlangsung otomatis ketika
+ * `WebSettingsCompat.setSafeBrowsingEnabled(settings, true)` aktif pada WebView.
  */
 object WebViewCapability {
 
@@ -32,39 +36,12 @@ object WebViewCapability {
             multiProfile = multiProfileSupported,
             safeBrowsingEnable = isFeatureSupportedSafe(WebViewFeature.SAFE_BROWSING_ENABLE),
             startSafeBrowsing = isFeatureSupportedSafe(WebViewFeature.START_SAFE_BROWSING),
-            // WebViewCompat.navigate (WEBVIEW_NAVIGATE_EXPERIMENTAL_V1) masih @RequiresOptIn di 1.18.0;
-            // Kestrel menggunakan WebView.loadUrl yang stabil hingga API navigate menjadi stabil.
             webViewNavigate = false,
             documentStartScript = isFeatureSupportedSafe(WebViewFeature.DOCUMENT_START_SCRIPT),
             httpCacheQuota = multiProfileSupported && isFeatureSupportedSafe(WebViewFeature.HTTP_CACHE_MANAGER),
             downloadFaviconsToggle = isFeatureSupportedSafe(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED),
             startupWebView = webViewPackage != null,
         )
-    }
-
-    fun startSafeBrowsingIfSupported(
-        context: Context,
-        enabled: Boolean,
-        onComplete: ((Boolean) -> Unit)? = null,
-    ) {
-        if (!enabled) {
-            onComplete?.invoke(false)
-            return
-        }
-        if (!isFeatureSupportedSafe(WebViewFeature.START_SAFE_BROWSING)) {
-            KestrelLog.d(TAG) { "START_SAFE_BROWSING is not supported by current WebView" }
-            onComplete?.invoke(false)
-            return
-        }
-        try {
-            WebViewCompat.startSafeBrowsing(context.applicationContext) { success ->
-                KestrelLog.d(TAG) { "Safe Browsing initialization completed: success=$success" }
-                onComplete?.invoke(success)
-            }
-        } catch (t: Throwable) {
-            KestrelLog.w(TAG, t) { "Safe Browsing initialization threw exception" }
-            onComplete?.invoke(false)
-        }
     }
 
     private fun isFeatureSupportedSafe(feature: String): Boolean {

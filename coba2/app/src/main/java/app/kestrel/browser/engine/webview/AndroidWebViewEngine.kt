@@ -54,7 +54,6 @@ class AndroidWebViewEngine(
             return
         }
 
-        // Guard executor terhadap MissingWebViewPackageException pada beberapa build Android/emulator.
         val ioExecutor = dispatchers.io.asExecutor()
         val guardedExecutor = Executor { runnable ->
             ioExecutor.execute {
@@ -77,10 +76,6 @@ class AndroidWebViewEngine(
                         KestrelLog.d(TAG) {
                             "WebView startup completed (uiBlockingMs=${result.totalTimeInUiThreadMillis})"
                         }
-                        WebViewCapability.startSafeBrowsingIfSupported(
-                            context = appContext,
-                            enabled = safeBrowsingEnabledByDefault,
-                        )
                     }
 
                     override fun onError(error: WebViewStartupException) {

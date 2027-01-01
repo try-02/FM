@@ -10,7 +10,7 @@ class KestrelApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer()
+        container = AppContainer(applicationContext = this)
     }
 
     override fun onTrimMemory(level: Int) {

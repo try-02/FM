@@ -1,24 +1,34 @@
 package app.kestrel.browser.core.di
 
 import android.content.ComponentCallbacks2
+import android.content.Context
 import app.kestrel.browser.BuildConfig
 import app.kestrel.browser.core.dispatchers.AppDispatchers
 import app.kestrel.browser.core.dispatchers.DefaultAppDispatchers
 import app.kestrel.browser.core.log.KestrelLog
+import app.kestrel.browser.engine.contract.BrowserEngine
+import app.kestrel.browser.engine.webview.AndroidWebViewEngine
+import app.kestrel.browser.security.PolicyEngine
 
 /**
  * Manual Dependency Injection graph tingkat aplikasi (ADR-003).
- * Pada Fase 1–2 akan menjadi penyedia BrowserEngine, PolicyEngine, dan TabManager.
  */
 class AppContainer(
+    applicationContext: Context,
     val dispatchers: AppDispatchers = DefaultAppDispatchers(),
     val isDebugBuild: Boolean = BuildConfig.DEBUG,
     val versionName: String = BuildConfig.VERSION_NAME,
 ) {
-    /**
-     * Hook sinyal tekanan memori OS (Android 14–17 hanya mengirim UI_HIDDEN & BACKGROUND,
-     * dengan konstanta running/moderate lama sudah deprecated di API 35).
-     */
+    private val appContext: Context = applicationContext.applicationContext
+
+    val policyEngine: PolicyEngine = PolicyEngine()
+
+    val browserEngine: BrowserEngine = AndroidWebViewEngine(
+        applicationContext = appContext,
+        dispatchers = dispatchers,
+        policyEngine = policyEngine,
+    )
+
     fun onTrimMemory(level: Int) {
         when (level) {
             ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {

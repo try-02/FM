@@ -2,21 +2,18 @@
 <resources>
     <string name="app_name">Kestrel Browser</string>
 
-    <!-- Layar Fondasi Fase 0 -->
+    <!-- Layar Fondasi Fase 0 (dipertahankan untuk FoundationShellScreen preview) -->
     <string name="foundation_badge_phase0">Fondasi Fase 0</string>
     <string name="foundation_title">Fondasi Kestrel Siap</string>
     <string name="foundation_subtitle">Arsitektur ringan, edge-to-edge adaptif, dan nol telemetri latar belakang.</string>
-
     <string name="foundation_theme_section">Pratinjau Tema &amp; Permukaan</string>
     <string name="foundation_theme_light">Terang</string>
     <string name="foundation_theme_dark">Gelap</string>
     <string name="foundation_theme_amoled">AMOLED</string>
     <string name="foundation_theme_private">Privat</string>
-
     <string name="foundation_dynamic_color_label">Dynamic Color (Android 12+)</string>
     <string name="foundation_dynamic_color_desc">Menyesuaikan palet dengan sistem saat di luar mode Privat dan AMOLED.</string>
     <string name="foundation_dynamic_color_unavailable">Dynamic Color tersedia mulai Android 12 (API 31).</string>
-
     <string name="foundation_status_section">Verifikasi Fondasi Keamanan &amp; Layout</string>
     <string name="foundation_status_layout_compact">Kelas Lebar: Ringkas (&lt; 600dp)</string>
     <string name="foundation_status_layout_medium">Kelas Lebar: Sedang (600–839dp)</string>
@@ -26,10 +23,114 @@
     <string name="foundation_status_backup">Auto Backup &amp; Transfer Data: Dinonaktifkan</string>
     <string name="foundation_status_permissions">Izin Aplikasi: INTERNET saja (Least Privilege)</string>
     <string name="foundation_status_engine_pending">Engine WebView: Disiapkan untuk Fase 1</string>
-
     <string name="foundation_security_palette_title">Palet Semantik Keamanan</string>
     <string name="foundation_security_safe">Aman (HTTPS Valid)</string>
     <string name="foundation_security_warning">Peringatan (HTTP / Terbatas)</string>
     <string name="foundation_security_danger">Bahaya (Sertifikat / Diblokir)</string>
     <string name="foundation_private_notice">Mode Privat menggunakan permukaan Indigo khas agar sesi privat langsung terbedakan secara visual.</string>
+
+    <!-- Start Page Fase 1C -->
+    <string name="start_page_title">Kestrel Browser</string>
+    <string name="start_page_tagline">Ringan, cepat, dan privat secara default.</string>
+    <string name="start_page_privacy_pill">Nol Telemetri • HTTPS-First • Nol @JavascriptInterface</string>
+    <string name="start_page_search_prompt">Cari di DuckDuckGo atau ketik alamat web</string>
+    <string name="start_page_engine_info">Engine WebView: %1$s (%2$s)</string>
+    <string name="start_page_engine_unavailable">Engine WebView: informasi paket tidak tersedia</string>
+
+    <!-- Omnibox, Toolbar, & Menu -->
+    <string name="omnibox_hint">Cari atau masukkan URL</string>
+    <string name="omnibox_cd_security_safe">Koneksi HTTPS aman</string>
+    <string name="omnibox_cd_security_warning">Peringatan koneksi tidak terenkripsi atau sertifikat diabaikan</string>
+    <string name="omnibox_cd_security_danger">Koneksi diblokir karena masalah keamanan</string>
+    <string name="omnibox_cd_security_neutral">Halaman beranda</string>
+    <string name="omnibox_cd_url_warning">Alamat web memiliki peringatan keterbacaan atau karakter mencurigakan</string>
+    <string name="omnibox_url_warning_userinfo">Alamat mengandung info pengguna sebelum domain asli.</string>
+    <string name="omnibox_url_warning_suspicious">Periksa ejaan domain: mengandung karakter campuran, IDN, atau alamat IP langsung.</string>
+    <string name="omnibox_cd_clear">Bersihkan alamat</string>
+    <string name="omnibox_cd_go">Buka alamat atau cari</string>
+
+    <string name="toolbar_cd_back">Mundur</string>
+    <string name="toolbar_cd_forward">Maju</string>
+    <string name="toolbar_cd_reload">Muat ulang</string>
+    <string name="toolbar_cd_stop">Hentikan pemuatan</string>
+    <string name="toolbar_cd_home">Kembali ke Beranda</string>
+    <string name="toolbar_cd_menu">Menu lainnya</string>
+
+    <string name="menu_back">Mundur</string>
+    <string name="menu_forward">Maju</string>
+    <string name="menu_home">Beranda</string>
+    <string name="menu_copy_clean_url">Salin URL Bersih</string>
+    <string name="menu_share_clean_url">Bagikan URL Bersih</string>
+
+    <string name="clipboard_url_label">URL Bersih Kestrel</string>
+    <string name="share_url_chooser_title">Bagikan URL melalui</string>
+    <string name="snackbar_url_copied">URL bersih disalin ke papan klip</string>
+    <string name="snackbar_url_not_shareable">Hanya URL HTTP/HTTPS valid yang dapat disalin atau dibagikan</string>
+    <string name="snackbar_external_app_failed">Gagal membuka aplikasi eksternal</string>
+    <string name="snackbar_no_external_app_handler">Tidak ada aplikasi terpasang yang mendukung tautan ini</string>
+
+    <!-- Banner Blokir Kebijakan / Alamat Tidak Valid -->
+    <string name="blocked_scheme_title">Skema berbahaya diblokir</string>
+    <string name="blocked_scheme_desc">Demi keamanan, skema "%1$s:" tidak diizinkan dijalankan di browser.</string>
+    <string name="blocked_malformed_desc">Alamat atau tautan ditolak karena format tidak valid atau berisiko.</string>
+    <string name="action_dismiss">Tutup</string>
+
+    <!-- Interstitial SSL -->
+    <string name="ssl_title">Koneksi Anda tidak aman</string>
+    <string name="ssl_subtitle">Sertifikat keamanan untuk %1$s tidak dapat dipercaya.</string>
+    <string name="ssl_reason_expired">Alasan: Sertifikat keamanan sudah kedaluwarsa.</string>
+    <string name="ssl_reason_not_yet_valid">Alasan: Sertifikat keamanan belum berlaku sesuai tanggal perangkat.</string>
+    <string name="ssl_reason_id_mismatch">Alasan: Nama domain pada sertifikat tidak cocok dengan alamat situs.</string>
+    <string name="ssl_reason_untrusted_ca">Alasan: Penerbit sertifikat tidak dipercaya oleh sistem Android.</string>
+    <string name="ssl_reason_date_invalid">Alasan: Tanggal sertifikat atau jam perangkat tidak valid.</string>
+    <string name="ssl_reason_invalid">Alasan: Sertifikat keamanan rusak atau tidak valid.</string>
+    <string name="ssl_reason_unknown">Alasan: Terjadi kegagalan verifikasi sertifikat TLS.</string>
+    <string name="ssl_action_back_to_safety">Kembali ke Keamanan</string>
+    <string name="ssl_action_toggle_details">Detail Lanjutan</string>
+    <string name="ssl_advanced_warning">Melanjutkan ke situs ini membuat lalu lintas rentan disadap atau dimanipulasi selama sesi aktif.</string>
+    <string name="ssl_action_proceed_unsafe">Lanjutkan tetap (tidak aman)</string>
+
+    <!-- Interstitial HTTP -->
+    <string name="http_title">Koneksi tidak terenkripsi (HTTP)</string>
+    <string name="http_desc_upgrade_failed">Situs %1$s tidak mendukung koneksi HTTPS terenkripsi. Data yang dikirim dapat dilihat pihak lain di jaringan.</string>
+    <string name="http_desc_local_network">Anda hendak mengakses alamat lokal (%1$s) melalui HTTP tidak terenkripsi.</string>
+    <string name="http_action_cancel">Batal</string>
+    <string name="http_action_proceed">Lanjutkan via HTTP</string>
+
+    <!-- Interstitial Error / Crash / Safe Browsing -->
+    <string name="error_title_offline">Tidak ada koneksi internet</string>
+    <string name="error_title_dns">Alamat situs tidak ditemukan</string>
+    <string name="error_title_timeout">Waktu sambungan habis</string>
+    <string name="error_title_refused">Koneksi ditolak server</string>
+    <string name="error_title_tls">Koneksi aman TLS gagal</string>
+    <string name="error_title_renderer_crashed">Proses halaman terhenti</string>
+    <string name="error_title_safe_browsing">Situs berbahaya diblokir</string>
+    <string name="error_title_generic">Halaman tidak dapat dimuat</string>
+    <string name="error_desc_safe_browsing">Safe Browsing memblokir %1$s karena terdeteksi sebagai ancaman keamanan atau phishing.</string>
+    <string name="error_desc_renderer_crashed">Proses rendering WebView berhenti tiba-tiba. Aplikasi tetap aman dan Anda dapat memulihkan halaman.</string>
+    <string name="error_desc_host">Gagal memuat %1$s. Periksa koneksi jaringan Anda lalu coba lagi.</string>
+    <string name="error_action_retry">Coba Lagi</string>
+    <string name="error_action_recover">Pulihkan Halaman</string>
+    <string name="error_action_home">Kembali ke Beranda</string>
+
+    <!-- Dialog Konfirmasi Aplikasi Eksternal -->
+    <string name="external_app_title">Buka aplikasi eksternal?</string>
+    <string name="external_app_desc_with_label">Tautan "%1$s" meminta untuk membuka aplikasi %2$s.</string>
+    <string name="external_app_desc_generic">Tautan "%1$s" meminta untuk membuka aplikasi lain di perangkat Anda (skema %2$s:).</string>
+    <string name="external_app_fallback_desc">Tidak ada aplikasi terpasang untuk tautan ini, namun tersedia halaman web cadangan aman: %1$s</string>
+    <string name="external_app_action_cancel">Batal</string>
+    <string name="external_app_action_open">Buka Aplikasi</string>
+    <string name="external_app_action_open_fallback">Buka di Browser</string>
+
+    <!-- Dialog Izin Web (Jujur Fase 1) -->
+    <string name="permission_title">Permintaan izin situs</string>
+    <string name="permission_desc">Origin %1$s meminta akses: %2$s.</string>
+    <string name="permission_phase1_honest_note">Pada build Fase 1 ini, izin perangkat keras Android (kamera, mikrofon, lokasi) sengaja belum diaktifkan demi prinsip least-privilege. Permintaan hanya dapat ditolak secara aman.</string>
+    <string name="permission_kind_camera">Kamera</string>
+    <string name="permission_kind_microphone">Mikrofon</string>
+    <string name="permission_kind_geolocation">Lokasi</string>
+    <string name="permission_kind_protected_media">Media Terproteksi</string>
+    <string name="permission_kind_midi">Perangkat MIDI</string>
+    <string name="permission_kind_local_network">Jaringan Lokal</string>
+    <string name="permission_action_deny">Mengerti / Tolak</string>
 </resources>

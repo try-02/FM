@@ -148,8 +148,6 @@ object IntentSanitizer {
             }
         }
 
-        // Sanitasi ketat agar Intent tidak dapat menarget komponen internal, membawa selector,
-        // menyelundupkan Parcelable/ClipData, atau menyalurkan grant URI permission.
         parsedIntent.component = null
         parsedIntent.selector = null
         parsedIntent.clipData = null
@@ -202,7 +200,7 @@ object IntentSanitizer {
 
     private fun loadResolveLabel(context: Context, resolveInfo: ResolveInfo): String? {
         return try {
-            resolveInfo.loadLabel(context.packageManager)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            resolveInfo.loadLabel(context.packageManager).toString().trim().takeIf { it.isNotEmpty() }
         } catch (_: Throwable) {
             null
         }
