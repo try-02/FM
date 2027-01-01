@@ -42,7 +42,7 @@ import kotlinx.coroutines.flow.update
  * - Mengaitkan ProfileStore (melalui ProfileManager) untuk sesi PRIVATE bila didukung.
  * - Mendukung suspensi RAM (ACTIVE -> WARM -> DISCARDED) dengan Bundle in-memory hanya untuk NORMAL,
  *   sedangkan PRIVATE hanya menyimpan metadata URL/host/judul di RAM.
- * - Seluruh operasi WebView dipastikan berjalan pada Main Thread dan pembersihan bersifat idempotent.
+ * - Mendukung routing tautan `target="_blank"` ke tab baru dengan SessionType yang sama.
  */
 class WebViewTabSession(
     applicationContext: Context,
@@ -51,6 +51,7 @@ class WebViewTabSession(
     private val policyEngine: PolicyEngine,
     private val profileManager: ProfileManager,
     private val safeBrowsingEnabled: Boolean = true,
+    private val onOpenNewTabRequested: ((url: String, sessionType: SessionType) -> Unit)? = null,
 ) : WebTabSession {
 
     private val appContext = applicationContext.applicationContext
@@ -409,6 +410,9 @@ class WebViewTabSession(
                 !_state.value.isOnStartPage &&
                 !_state.value.isRendererDead
         },
+        onOpenNewTabRequested = { safeUrl ->
+            onOpenNewTabRequested?.invoke(safeUrl, sessionType)
+        },
     )
 
     override fun loadInput(rawInput: String) {
@@ -730,7 +734,6 @@ class WebViewTabSession(
                 }
                 savedNormalWebViewState = if (savedList != null) bundle else null
             } else {
-                // Mode PRIVATE tidak pernah menyimpan Bundle state; hanya URL/title/host di RAM.
                 savedNormalWebViewState = null
             }
 

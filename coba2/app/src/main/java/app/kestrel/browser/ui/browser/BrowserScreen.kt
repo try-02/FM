@@ -2,10 +2,12 @@ package app.kestrel.browser.ui.browser
 
 import android.content.Intent
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,8 +53,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -63,8 +67,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -78,6 +84,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.kestrel.browser.R
 import app.kestrel.browser.core.model.ConnectionSecurityState
+import app.kestrel.browser.core.model.SessionType
+import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.core.model.UrlWarnings
 import app.kestrel.browser.engine.contract.BlockedNotice
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
@@ -87,6 +95,7 @@ import app.kestrel.browser.ui.overlays.ExternalAppConfirmDialog
 import app.kestrel.browser.ui.overlays.InsecureHttpInterstitial
 import app.kestrel.browser.ui.overlays.PermissionPromptDialog
 import app.kestrel.browser.ui.overlays.SslErrorInterstitial
+import app.kestrel.browser.ui.tabs.TabSwitcherSheet
 import app.kestrel.browser.ui.theme.KestrelThemeDefaults
 
 @Composable
@@ -97,6 +106,13 @@ fun BrowserScreen(
     onOmniboxTextChanged: (String) -> Unit,
     onSubmitOmnibox: () -> Unit,
     onOverflowMenuOpenChanged: (Boolean) -> Unit,
+    onOpenTabSwitcher: () -> Unit,
+    onCloseTabSwitcher: () -> Unit,
+    onSelectSwitcherSegment: (SessionType) -> Unit,
+    onCreateNewTab: (SessionType) -> Unit,
+    onSelectTab: (TabId) -> Unit,
+    onCloseTab: (TabId) -> Unit,
+    onBurnPrivateTabs: () -> Unit,
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onHomeClick: () -> Unit,
@@ -120,87 +136,108 @@ fun BrowserScreen(
         }
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        modifier = modifier.fillMaxSize(),
-    ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWideLayout = maxWidth >= 600.dp
+    Box(modifier = modifier.fillMaxSize()) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isWideLayout = maxWidth >= 600.dp
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (isWideLayout) {
-                    TopBrowserToolbar(
-                        uiState = uiState,
-                        onOmniboxFocusChanged = onOmniboxFocusChanged,
-                        onOmniboxTextChanged = onOmniboxTextChanged,
-                        onSubmitOmnibox = onSubmitOmnibox,
-                        onReloadOrStop = {
-                            if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
-                        },
-                        onBackClick = onBackClick,
-                        onForwardClick = onForwardClick,
-                        onHomeClick = onHomeClick,
-                        onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
-                        onCopyCleanUrl = onCopyCleanUrl,
-                        onShareCleanUrl = onShareCleanUrl,
-                    )
-                    BrowserProgressStrip(
-                        isLoading = snapshot.isLoading,
-                        progress = snapshot.progress,
-                    )
-                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (isWideLayout) {
+                        TopBrowserToolbar(
+                            uiState = uiState,
+                            onOmniboxFocusChanged = onOmniboxFocusChanged,
+                            onOmniboxTextChanged = onOmniboxTextChanged,
+                            onSubmitOmnibox = onSubmitOmnibox,
+                            onReloadOrStop = {
+                                if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
+                            },
+                            onBackClick = onBackClick,
+                            onForwardClick = onForwardClick,
+                            onHomeClick = onHomeClick,
+                            onOpenTabSwitcher = onOpenTabSwitcher,
+                            onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
+                            onCreateNewTab = onCreateNewTab,
+                            onBurnPrivateTabs = onBurnPrivateTabs,
+                            onCopyCleanUrl = onCopyCleanUrl,
+                            onShareCleanUrl = onShareCleanUrl,
+                        )
+                        BrowserProgressStrip(
+                            isLoading = snapshot.isLoading,
+                            progress = snapshot.progress,
+                        )
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(
-                                if (isWideLayout) {
-                                    WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
-                                } else {
-                                    WindowInsetsSides.Horizontal + WindowInsetsSides.Top
-                                },
-                            ),
-                        ),
-                ) {
-                    BrowserContentArea(
-                        uiState = uiState,
-                        tabSession = tabSession,
-                        onFocusOmnibox = { onOmniboxFocusChanged(true) },
-                        onDismissBlockedNotice = { tabSession.dismissBlockedNotice() },
-                    )
-
-                    SnackbarHost(
-                        hostState = snackbarHostState,
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
-                }
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    if (isWideLayout) {
+                                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
+                                    } else {
+                                        WindowInsetsSides.Horizontal + WindowInsetsSides.Top
+                                    },
+                                ),
+                            ),
+                    ) {
+                        BrowserContentArea(
+                            uiState = uiState,
+                            tabSession = tabSession,
+                            onFocusOmnibox = { onOmniboxFocusChanged(true) },
+                            onDismissBlockedNotice = { tabSession.dismissBlockedNotice() },
+                        )
 
-                if (!isWideLayout) {
-                    BrowserProgressStrip(
-                        isLoading = snapshot.isLoading,
-                        progress = snapshot.progress,
-                    )
-                    BottomBrowserToolbar(
-                        uiState = uiState,
-                        onOmniboxFocusChanged = onOmniboxFocusChanged,
-                        onOmniboxTextChanged = onOmniboxTextChanged,
-                        onSubmitOmnibox = onSubmitOmnibox,
-                        onReloadOrStop = {
-                            if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
-                        },
-                        onBackClick = onBackClick,
-                        onForwardClick = onForwardClick,
-                        onHomeClick = onHomeClick,
-                        onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
-                        onCopyCleanUrl = onCopyCleanUrl,
-                        onShareCleanUrl = onShareCleanUrl,
-                    )
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+
+                    if (!isWideLayout) {
+                        BrowserProgressStrip(
+                            isLoading = snapshot.isLoading,
+                            progress = snapshot.progress,
+                        )
+                        BottomBrowserToolbar(
+                            uiState = uiState,
+                            onOmniboxFocusChanged = onOmniboxFocusChanged,
+                            onOmniboxTextChanged = onOmniboxTextChanged,
+                            onSubmitOmnibox = onSubmitOmnibox,
+                            onReloadOrStop = {
+                                if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
+                            },
+                            onBackClick = onBackClick,
+                            onForwardClick = onForwardClick,
+                            onHomeClick = onHomeClick,
+                            onOpenTabSwitcher = onOpenTabSwitcher,
+                            onOverflowMenuOpenChanged = onOverflowMenuOpenChanged,
+                            onCreateNewTab = onCreateNewTab,
+                            onBurnPrivateTabs = onBurnPrivateTabs,
+                            onCopyCleanUrl = onCopyCleanUrl,
+                            onShareCleanUrl = onShareCleanUrl,
+                        )
+                    }
                 }
             }
+        }
+
+        if (uiState.isTabSwitcherOpen) {
+            TabSwitcherSheet(
+                tabManagerSnapshot = uiState.tabManagerSnapshot,
+                selectedSegment = uiState.tabSwitcherSegment,
+                onSelectSegment = onSelectSwitcherSegment,
+                onSelectTab = onSelectTab,
+                onCloseTab = onCloseTab,
+                onNewTab = onCreateNewTab,
+                onBurnPrivateTabs = onBurnPrivateTabs,
+                onDismiss = onCloseTabSwitcher,
+            )
         }
     }
 
@@ -233,12 +270,16 @@ private fun BrowserContentArea(
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (!snapshot.isOnStartPage && !snapshot.isRendererDead) {
-            AndroidWebViewContainer(
-                tabSession = tabSession,
-                modifier = Modifier.fillMaxSize(),
-            )
+            key(tabSession.tabId) {
+                AndroidWebViewContainer(
+                    tabSession = tabSession,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else if (snapshot.isOnStartPage) {
             StartPageContent(
+                sessionType = snapshot.sessionType,
+                isPrivateProfileIsolated = snapshot.isPrivateProfileIsolated,
                 providerPackage = uiState.webViewProviderPackage,
                 versionName = uiState.webViewVersionName,
                 onSearchBoxClick = onFocusOmnibox,
@@ -310,7 +351,7 @@ private fun AndroidWebViewContainer(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val hostContainer = remember(context) {
+    val hostContainer = remember(context, tabSession.tabId) {
         FrameLayout(context).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -334,12 +375,15 @@ private fun AndroidWebViewContainer(
 
 @Composable
 private fun StartPageContent(
+    sessionType: SessionType,
+    isPrivateProfileIsolated: Boolean,
     providerPackage: String?,
     versionName: String?,
     onSearchBoxClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val semantic = KestrelThemeDefaults.semanticColors
+    val isPrivate = sessionType == SessionType.PRIVATE
     val engineSummary = if (!providerPackage.isNullOrBlank() && !versionName.isNullOrBlank()) {
         stringResource(R.string.start_page_engine_info, providerPackage, versionName)
     } else {
@@ -358,7 +402,7 @@ private fun StartPageContent(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Icon(
-                painter = painterResource(R.drawable.ic_shield),
+                painter = painterResource(if (isPrivate) R.drawable.ic_incognito else R.drawable.ic_shield),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(44.dp),
@@ -372,31 +416,83 @@ private fun StartPageContent(
             )
 
             Text(
-                text = stringResource(R.string.start_page_tagline),
+                text = stringResource(
+                    if (isPrivate) R.string.private_mode_start_tagline else R.string.start_page_tagline,
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Surface(
-                color = semantic.safeContainer,
-                contentColor = semantic.onSafeContainer,
-                shape = RoundedCornerShape(20.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            if (isPrivate) {
+                if (isPrivateProfileIsolated) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(20.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_shield),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.private_isolation_full_badge),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = semantic.warningContainer,
+                        contentColor = semantic.onWarningContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_warning),
+                                contentDescription = null,
+                                tint = semantic.warning,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.private_isolation_limited_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    color = semantic.safeContainer,
+                    contentColor = semantic.onSafeContainer,
+                    shape = RoundedCornerShape(20.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_lock),
-                        contentDescription = null,
-                        tint = semantic.safe,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.start_page_privacy_pill),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_lock),
+                            contentDescription = null,
+                            tint = semantic.safe,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.start_page_privacy_pill),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
 
@@ -474,7 +570,10 @@ private fun BottomBrowserToolbar(
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onHomeClick: () -> Unit,
+    onOpenTabSwitcher: () -> Unit,
     onOverflowMenuOpenChanged: (Boolean) -> Unit,
+    onCreateNewTab: (SessionType) -> Unit,
+    onBurnPrivateTabs: () -> Unit,
     onCopyCleanUrl: () -> Unit,
     onShareCleanUrl: () -> Unit,
 ) {
@@ -494,7 +593,7 @@ private fun BottomBrowserToolbar(
                 )
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             OmniboxBar(
                 uiState = uiState,
@@ -521,14 +620,23 @@ private fun BottomBrowserToolbar(
                     }
                 }
 
+                TabCountToolbarButton(
+                    tabCount = uiState.currentSegmentTabCount,
+                    isPrivate = uiState.isPrivateModeActive,
+                    onClick = onOpenTabSwitcher,
+                )
+
                 OverflowMenuAnchor(
                     snapshot = snapshot,
+                    privateTabCount = uiState.tabManagerSnapshot.privateTabCount,
                     expanded = uiState.isOverflowMenuOpen,
                     showNavigationItems = true,
                     onExpandedChange = onOverflowMenuOpenChanged,
                     onBackClick = onBackClick,
                     onForwardClick = onForwardClick,
                     onHomeClick = onHomeClick,
+                    onCreateNewTab = onCreateNewTab,
+                    onBurnPrivateTabs = onBurnPrivateTabs,
                     onCopyCleanUrl = onCopyCleanUrl,
                     onShareCleanUrl = onShareCleanUrl,
                 )
@@ -547,7 +655,10 @@ private fun TopBrowserToolbar(
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onHomeClick: () -> Unit,
+    onOpenTabSwitcher: () -> Unit,
     onOverflowMenuOpenChanged: (Boolean) -> Unit,
+    onCreateNewTab: (SessionType) -> Unit,
+    onBurnPrivateTabs: () -> Unit,
     onCopyCleanUrl: () -> Unit,
     onShareCleanUrl: () -> Unit,
 ) {
@@ -625,16 +736,63 @@ private fun TopBrowserToolbar(
                 )
             }
 
+            TabCountToolbarButton(
+                tabCount = uiState.currentSegmentTabCount,
+                isPrivate = uiState.isPrivateModeActive,
+                onClick = onOpenTabSwitcher,
+            )
+
             OverflowMenuAnchor(
                 snapshot = snapshot,
+                privateTabCount = uiState.tabManagerSnapshot.privateTabCount,
                 expanded = uiState.isOverflowMenuOpen,
                 showNavigationItems = false,
                 onExpandedChange = onOverflowMenuOpenChanged,
                 onBackClick = onBackClick,
                 onForwardClick = onForwardClick,
                 onHomeClick = onHomeClick,
+                onCreateNewTab = onCreateNewTab,
+                onBurnPrivateTabs = onBurnPrivateTabs,
                 onCopyCleanUrl = onCopyCleanUrl,
                 onShareCleanUrl = onShareCleanUrl,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabCountToolbarButton(
+    tabCount: Int,
+    isPrivate: Boolean,
+    onClick: () -> Unit,
+) {
+    val safeCount = tabCount.coerceAtLeast(1)
+    val badgeLabel = if (safeCount > 99) "99+" else safeCount.toString()
+    val tintColor = if (isPrivate) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(24.dp)
+                .border(
+                    width = 1.75.dp,
+                    color = tintColor,
+                    shape = RoundedCornerShape(6.dp),
+                ),
+        ) {
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = tintColor,
+                maxLines = 1,
             )
         }
     }
@@ -650,6 +808,7 @@ private fun OmniboxBar(
 ) {
     val snapshot = uiState.tabSnapshot
     val focusManager = LocalFocusManager.current
+    val isPrivateSession by rememberUpdatedState(snapshot.sessionType == SessionType.PRIVATE)
 
     LaunchedEffect(uiState.isOmniboxFocused) {
         if (!uiState.isOmniboxFocused) {
@@ -662,7 +821,7 @@ private fun OmniboxBar(
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(
             width = 1.dp,
-            color = if (uiState.isOmniboxFocused) {
+            color = if (uiState.isOmniboxFocused || isPrivateSession) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.outlineVariant
@@ -713,32 +872,48 @@ private fun OmniboxBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    BasicTextField(
-                        state = textFieldState,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Go,
-                            autoCorrectEnabled = false,
-                        ),
-                        onKeyboardAction = KeyboardActionHandler {
-                            submitCurrentInput()
-                        },
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { state ->
-                                if (state.isFocused) {
-                                    hasAcquiredFocus = true
-                                } else if (hasAcquiredFocus) {
-                                    onFocusChanged(false)
+                    InterceptPlatformTextInput(
+                        interceptor = { request, nextHandler ->
+                            val wrappedRequest = if (isPrivateSession) {
+                                PlatformTextInputMethodRequest { outAttributes ->
+                                    request.createInputConnection(outAttributes).also {
+                                        outAttributes.imeOptions =
+                                            outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                                    }
                                 }
+                            } else {
+                                request
+                            }
+                            nextHandler.startInputMethod(wrappedRequest)
+                        },
+                    ) {
+                        BasicTextField(
+                            state = textFieldState,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Go,
+                                autoCorrectEnabled = false,
+                            ),
+                            onKeyboardAction = KeyboardActionHandler {
+                                submitCurrentInput()
                             },
-                    )
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { state ->
+                                    if (state.isFocused) {
+                                        hasAcquiredFocus = true
+                                    } else if (hasAcquiredFocus) {
+                                        onFocusChanged(false)
+                                    }
+                                },
+                        )
+                    }
                 }
 
                 if (textFieldState.text.isNotEmpty()) {
@@ -768,7 +943,10 @@ private fun OmniboxBar(
                 }
             }
         } else {
-            val (iconRes, iconTint, securityCdRes) = securityVisualsFor(snapshot.securityState)
+            val (iconRes, iconTint, securityCdRes) = securityVisualsFor(
+                state = snapshot.securityState,
+                isPrivate = isPrivateSession,
+            )
             val securityCd = stringResource(securityCdRes)
             val urlWarningCd = stringResource(R.string.omnibox_cd_url_warning)
             val hasExtraUrlWarning = !snapshot.isOnStartPage && shouldShowUrlWarningBanner(snapshot.urlWarnings)
@@ -781,7 +959,7 @@ private fun OmniboxBar(
                     .clickable(role = Role.Button) { onFocusChanged(true) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
                     painter = painterResource(iconRes),
@@ -813,6 +991,15 @@ private fun OmniboxBar(
                     modifier = Modifier.weight(1f),
                 )
 
+                if (isPrivateSession && !snapshot.isOnStartPage) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_incognito),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
                 if (hasExtraUrlWarning) {
                     Icon(
                         painter = painterResource(R.drawable.ic_warning),
@@ -829,12 +1016,15 @@ private fun OmniboxBar(
 @Composable
 private fun OverflowMenuAnchor(
     snapshot: TabNavigationSnapshot,
+    privateTabCount: Int,
     expanded: Boolean,
     showNavigationItems: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onHomeClick: () -> Unit,
+    onCreateNewTab: (SessionType) -> Unit,
+    onBurnPrivateTabs: () -> Unit,
     onCopyCleanUrl: () -> Unit,
     onShareCleanUrl: () -> Unit,
 ) {
@@ -856,6 +1046,57 @@ private fun OverflowMenuAnchor(
             expanded = expanded,
             onDismissRequest = { onExpandedChange(false) },
         ) {
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.menu_new_tab)) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onCreateNewTab(SessionType.NORMAL)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.menu_new_private_tab)) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_incognito),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onCreateNewTab(SessionType.PRIVATE)
+                },
+            )
+
+            if (privateTabCount > 0) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.menu_burn_private_tabs),
+                            color = KestrelThemeDefaults.semanticColors.danger,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_burn),
+                            contentDescription = null,
+                            tint = KestrelThemeDefaults.semanticColors.danger,
+                        )
+                    },
+                    onClick = {
+                        onExpandedChange(false)
+                        onBurnPrivateTabs()
+                    },
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
             if (showNavigationItems) {
                 DropdownMenuItem(
                     text = { Text(text = stringResource(R.string.menu_back)) },
@@ -1034,7 +1275,10 @@ private data class SecurityVisuals(
 )
 
 @Composable
-private fun securityVisualsFor(state: ConnectionSecurityState): SecurityVisuals {
+private fun securityVisualsFor(
+    state: ConnectionSecurityState,
+    isPrivate: Boolean,
+): SecurityVisuals {
     val semantic = KestrelThemeDefaults.semanticColors
     return when (state) {
         ConnectionSecurityState.SECURE_HTTPS -> SecurityVisuals(
@@ -1057,7 +1301,7 @@ private fun securityVisualsFor(state: ConnectionSecurityState): SecurityVisuals 
             contentDescriptionRes = R.string.omnibox_cd_security_danger,
         )
         ConnectionSecurityState.NEUTRAL_START_PAGE -> SecurityVisuals(
-            iconRes = R.drawable.ic_shield,
+            iconRes = if (isPrivate) R.drawable.ic_incognito else R.drawable.ic_shield,
             tint = MaterialTheme.colorScheme.primary,
             contentDescriptionRes = R.string.omnibox_cd_security_neutral,
         )

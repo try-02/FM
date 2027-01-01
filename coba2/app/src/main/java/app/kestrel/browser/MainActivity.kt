@@ -2,14 +2,20 @@ package app.kestrel.browser
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.kestrel.browser.security.IntentSanitizer
@@ -40,22 +46,47 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by browserViewModel.uiState.collectAsStateWithLifecycle()
+            val activeSession = remember(uiState.tabSnapshot.tabId) {
+                browserViewModel.activeTabSession
+            }
+            val isPrivateModeActive = uiState.isPrivateModeActive
+
+            LaunchedEffect(isPrivateModeActive) {
+                if (isPrivateModeActive) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
 
             BackHandler(enabled = uiState.canHandleBackInternally) {
                 browserViewModel.handleBackPressed()
             }
 
-            KestrelTheme(themeMode = KestrelThemeMode.SYSTEM) {
+            KestrelTheme(
+                themeMode = if (isPrivateModeActive) {
+                    KestrelThemeMode.PRIVATE
+                } else {
+                    KestrelThemeMode.SYSTEM
+                },
+            ) {
                 BrowserScreen(
                     uiState = uiState,
-                    tabSession = browserViewModel.tabSession,
+                    tabSession = activeSession,
                     onOmniboxFocusChanged = browserViewModel::onOmniboxFocusChanged,
                     onOmniboxTextChanged = browserViewModel::onOmniboxTextChanged,
                     onSubmitOmnibox = browserViewModel::submitOmnibox,
                     onOverflowMenuOpenChanged = browserViewModel::setOverflowMenuOpen,
+                    onOpenTabSwitcher = browserViewModel::openTabSwitcher,
+                    onCloseTabSwitcher = browserViewModel::closeTabSwitcher,
+                    onSelectSwitcherSegment = browserViewModel::selectSwitcherSegment,
+                    onCreateNewTab = browserViewModel::createNewTab,
+                    onSelectTab = browserViewModel::selectTab,
+                    onCloseTab = browserViewModel::closeTab,
+                    onBurnPrivateTabs = browserViewModel::burnPrivateTabs,
                     onBackClick = { browserViewModel.handleBackPressed() },
-                    onForwardClick = { browserViewModel.tabSession.goForward() },
-                    onHomeClick = { browserViewModel.tabSession.goToStartPage() },
+                    onForwardClick = { browserViewModel.activeTabSession.goForward() },
+                    onHomeClick = { browserViewModel.activeTabSession.goToStartPage() },
                     onCopyCleanUrl = { copyCleanCurrentUrl() },
                     onShareCleanUrl = { shareCleanCurrentUrl() },
                     onConfirmExternalLaunch = { externalIntent -> launchExternalIntent(externalIntent) },
@@ -91,12 +122,17 @@ class MainActivity : ComponentActivity() {
 
     private fun copyCleanCurrentUrl() {
         val cleanUrl = browserViewModel.prepareCleanUrlForCopyOrShare() ?: return
-        val clipboard = getSystemService(ClipboardManager::class.java)
-        if (clipboard != null) {
-            val clip = ClipData.newPlainText(getString(R.string.clipboard_url_label), cleanUrl)
-            clipboard.setPrimaryClip(clip)
-            browserViewModel.notifyUrlCopied()
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        val clip = ClipData.newPlainText(getString(R.string.clipboard_url_label), cleanUrl)
+        if (browserViewModel.uiState.value.isPrivateModeActive &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
         }
+        clipboard.setPrimaryClip(clip)
+        browserViewModel.notifyUrlCopied()
     }
 
     private fun shareCleanCurrentUrl() {
@@ -116,7 +152,7 @@ class MainActivity : ComponentActivity() {
     private fun launchExternalIntent(externalIntent: Intent) {
         try {
             startActivity(externalIntent)
-            browserViewModel.tabSession.dismissExternalAppPrompt()
+            browserViewModel.activeTabSession.dismissExternalAppPrompt()
         } catch (_: ActivityNotFoundException) {
             browserViewModel.notifyExternalAppLaunchFailed()
         } catch (_: SecurityException) {

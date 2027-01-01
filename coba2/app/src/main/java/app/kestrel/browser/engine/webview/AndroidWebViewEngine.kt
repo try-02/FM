@@ -90,7 +90,11 @@ class AndroidWebViewEngine(
         }
     }
 
-    override fun createSession(tabId: TabId, sessionType: SessionType): WebTabSession {
+    override fun createSession(
+        tabId: TabId,
+        sessionType: SessionType,
+        onOpenNewTabRequested: ((url: String, sessionType: SessionType) -> Unit)?,
+    ): WebTabSession {
         return WebViewTabSession(
             applicationContext = appContext,
             tabId = tabId,
@@ -98,6 +102,7 @@ class AndroidWebViewEngine(
             policyEngine = policyEngine,
             profileManager = profileManager,
             safeBrowsingEnabled = safeBrowsingEnabledByDefault,
+            onOpenNewTabRequested = onOpenNewTabRequested,
         )
     }
 

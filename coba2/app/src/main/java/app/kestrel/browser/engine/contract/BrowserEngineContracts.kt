@@ -125,6 +125,10 @@ interface BrowserEngine {
     val isPrivateProfileIsolated: Boolean
 
     fun warmupAsync()
-    fun createSession(tabId: TabId, sessionType: SessionType): WebTabSession
+    fun createSession(
+        tabId: TabId,
+        sessionType: SessionType,
+        onOpenNewTabRequested: ((url: String, sessionType: SessionType) -> Unit)? = null,
+    ): WebTabSession
     fun clearSessionData(sessionType: SessionType)
 }

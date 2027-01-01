@@ -29,13 +29,16 @@
     <string name="foundation_security_danger">Bahaya (Sertifikat / Diblokir)</string>
     <string name="foundation_private_notice">Mode Privat menggunakan permukaan Indigo khas agar sesi privat langsung terbedakan secara visual.</string>
 
-    <!-- Start Page Fase 1C -->
+    <!-- Start Page Fase 1C & Mode Privat Fase 2B -->
     <string name="start_page_title">Kestrel Browser</string>
     <string name="start_page_tagline">Ringan, cepat, dan privat secara default.</string>
     <string name="start_page_privacy_pill">Nol Telemetri • HTTPS-First • Nol @JavascriptInterface</string>
     <string name="start_page_search_prompt">Cari di DuckDuckGo atau ketik alamat web</string>
     <string name="start_page_engine_info">Engine WebView: %1$s (%2$s)</string>
     <string name="start_page_engine_unavailable">Engine WebView: informasi paket tidak tersedia</string>
+    <string name="private_isolation_full_badge">Mode Privat • Profil WebView Terisolasi</string>
+    <string name="private_isolation_limited_warning">Isolasi profil terbatas pada versi WebView perangkat ini: cookie &amp; penyimpanan mungkin masih berbagi engine default.</string>
+    <string name="private_mode_start_tagline">Tab privat menggunakan tema Indigo khas, dilindungi dari cuplikan layar, dan seluruh datanya dihapus saat ditutup.</string>
 
     <!-- Omnibox, Toolbar, & Menu -->
     <string name="omnibox_hint">Cari atau masukkan URL</string>
@@ -55,12 +58,31 @@
     <string name="toolbar_cd_stop">Hentikan pemuatan</string>
     <string name="toolbar_cd_home">Kembali ke Beranda</string>
     <string name="toolbar_cd_menu">Menu lainnya</string>
+    <string name="toolbar_cd_tabs">Pengelola tab (%1$d)</string>
 
     <string name="menu_back">Mundur</string>
     <string name="menu_forward">Maju</string>
     <string name="menu_home">Beranda</string>
+    <string name="menu_new_tab">Tab Baru</string>
+    <string name="menu_new_private_tab">Tab Privat Baru</string>
+    <string name="menu_burn_private_tabs">Hapus Tab Privat</string>
     <string name="menu_copy_clean_url">Salin URL Bersih</string>
     <string name="menu_share_clean_url">Bagikan URL Bersih</string>
+
+    <!-- Tab Switcher Sheet (Fase 2B) -->
+    <string name="tab_switcher_title">Tab</string>
+    <string name="tab_switcher_segment_normal">Normal (%1$d)</string>
+    <string name="tab_switcher_segment_private">Privat (%1$d)</string>
+    <string name="tab_switcher_new_normal">Tab Baru</string>
+    <string name="tab_switcher_new_private">Tab Privat Baru</string>
+    <string name="tab_switcher_burn_private">Hapus Privat</string>
+    <string name="tab_switcher_status_active">Aktif</string>
+    <string name="tab_switcher_status_warm">Siap</string>
+    <string name="tab_switcher_status_discarded">Tidur</string>
+    <string name="tab_switcher_untitled_home">Beranda</string>
+    <string name="tab_switcher_cd_close_tab">Tutup tab %1$s</string>
+    <string name="tab_switcher_cd_close_sheet">Tutup pengelola tab</string>
+    <string name="tab_switcher_empty_private">Belum ada tab privat terbuka. Sesi privat terpisah dari riwayat dan tab normal Anda.</string>
 
     <string name="clipboard_url_label">URL Bersih Kestrel</string>
     <string name="share_url_chooser_title">Bagikan URL melalui</string>
@@ -68,6 +90,8 @@
     <string name="snackbar_url_not_shareable">Hanya URL HTTP/HTTPS valid yang dapat disalin atau dibagikan</string>
     <string name="snackbar_external_app_failed">Gagal membuka aplikasi eksternal</string>
     <string name="snackbar_no_external_app_handler">Tidak ada aplikasi terpasang yang mendukung tautan ini</string>
+    <string name="snackbar_private_burned">Seluruh tab &amp; data privat telah dihapus</string>
+    <string name="snackbar_new_tab_opened">Tautan dibuka di tab baru</string>
 
     <!-- Banner Blokir Kebijakan / Alamat Tidak Valid -->
     <string name="blocked_scheme_title">Skema berbahaya diblokir</string>
@@ -122,10 +146,10 @@
     <string name="external_app_action_open">Buka Aplikasi</string>
     <string name="external_app_action_open_fallback">Buka di Browser</string>
 
-    <!-- Dialog Izin Web (Jujur Fase 1) -->
+    <!-- Dialog Izin Web (Jujur Fase 1–2) -->
     <string name="permission_title">Permintaan izin situs</string>
     <string name="permission_desc">Origin %1$s meminta akses: %2$s.</string>
-    <string name="permission_phase1_honest_note">Pada build Fase 1 ini, izin perangkat keras Android (kamera, mikrofon, lokasi) sengaja belum diaktifkan demi prinsip least-privilege. Permintaan hanya dapat ditolak secara aman.</string>
+    <string name="permission_phase1_honest_note">Pada build tahap ini, izin perangkat keras Android (kamera, mikrofon, lokasi) sengaja belum diaktifkan demi prinsip least-privilege. Permintaan hanya dapat ditolak secara aman.</string>
     <string name="permission_kind_camera">Kamera</string>
     <string name="permission_kind_microphone">Mikrofon</string>
     <string name="permission_kind_geolocation">Lokasi</string>

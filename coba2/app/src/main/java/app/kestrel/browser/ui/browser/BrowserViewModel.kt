@@ -11,9 +11,16 @@ import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
 import app.kestrel.browser.engine.contract.WebTabSession
+import app.kestrel.browser.engine.tab.TabManager
+import app.kestrel.browser.engine.tab.TabManagerSnapshot
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -25,15 +32,32 @@ data class BrowserSnackbarEvent(
 
 data class BrowserUiState(
     val tabSnapshot: TabNavigationSnapshot,
+    val tabManagerSnapshot: TabManagerSnapshot,
     val isOmniboxFocused: Boolean = false,
     val omniboxText: String = "",
     val isOverflowMenuOpen: Boolean = false,
+    val isTabSwitcherOpen: Boolean = false,
+    val tabSwitcherSegment: SessionType = SessionType.NORMAL,
     val snackbarEvent: BrowserSnackbarEvent? = null,
     val webViewProviderPackage: String? = null,
     val webViewVersionName: String? = null,
 ) {
+    val activeSessionType: SessionType
+        get() = tabManagerSnapshot.activeSessionType
+
+    val isPrivateModeActive: Boolean
+        get() = activeSessionType == SessionType.PRIVATE
+
+    val currentSegmentTabCount: Int
+        get() = if (isPrivateModeActive) {
+            tabManagerSnapshot.privateTabCount
+        } else {
+            tabManagerSnapshot.normalTabCount
+        }
+
     val canHandleBackInternally: Boolean
-        get() = isOverflowMenuOpen ||
+        get() = isTabSwitcherOpen ||
+            isOverflowMenuOpen ||
             tabSnapshot.pendingExternalApp != null ||
             tabSnapshot.pendingPermission != null ||
             tabSnapshot.blockedNotice != null ||
@@ -44,17 +68,22 @@ data class BrowserUiState(
             !tabSnapshot.isOnStartPage
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BrowserViewModel(
     private val appContainer: AppContainer,
 ) : ViewModel() {
 
-    val tabSession: WebTabSession = appContainer.browserEngine.createSession(
-        tabId = TabId.create(),
-        sessionType = SessionType.NORMAL,
-    )
+    private val tabManager: TabManager = appContainer.tabManager
+
+    val activeTabSession: WebTabSession
+        get() = tabManager.activeSession
 
     private val _uiState = MutableStateFlow(
-        BrowserUiState(tabSnapshot = tabSession.state.value),
+        BrowserUiState(
+            tabSnapshot = tabManager.activeSession.state.value,
+            tabManagerSnapshot = tabManager.state.value,
+            tabSwitcherSegment = tabManager.state.value.activeSessionType,
+        ),
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
@@ -72,20 +101,40 @@ class BrowserViewModel(
         }
 
         viewModelScope.launch {
-            tabSession.state.collect { snapshot ->
-                _uiState.update { current ->
-                    val nextOmniboxText = if (current.isOmniboxFocused) {
-                        current.omniboxText
-                    } else if (snapshot.isOnStartPage) {
-                        ""
-                    } else {
-                        snapshot.currentUrl
+            tabManager.state
+                .map { it.activeTabId }
+                .distinctUntilChanged()
+                .flatMapLatest { activeTabId ->
+                    combine(
+                        tabManager.activeSession.state,
+                        tabManager.state,
+                    ) { tabSnap, mgrSnap ->
+                        Triple(activeTabId, tabSnap, mgrSnap)
                     }
-                    current.copy(
-                        tabSnapshot = snapshot,
-                        omniboxText = nextOmniboxText,
-                    )
                 }
+                .collect { (activeTabId, tabSnap, mgrSnap) ->
+                    _uiState.update { current ->
+                        val tabChanged = current.tabSnapshot.tabId != activeTabId
+                        val stillFocused = if (tabChanged) false else current.isOmniboxFocused
+                        val nextOmniboxText = when {
+                            stillFocused -> current.omniboxText
+                            tabSnap.isOnStartPage -> ""
+                            else -> tabSnap.currentUrl
+                        }
+                        current.copy(
+                            tabSnapshot = tabSnap,
+                            tabManagerSnapshot = mgrSnap,
+                            isOmniboxFocused = stillFocused,
+                            omniboxText = nextOmniboxText,
+                            isOverflowMenuOpen = if (tabChanged) false else current.isOverflowMenuOpen,
+                        )
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            appContainer.webNewTabEvents.collect {
+                emitSnackbar(R.string.snackbar_new_tab_opened)
             }
         }
     }
@@ -93,10 +142,10 @@ class BrowserViewModel(
     fun onOmniboxFocusChanged(focused: Boolean) {
         _uiState.update { current ->
             if (current.isOmniboxFocused == focused) return@update current
-            val updatedText = if (focused) {
-                if (current.tabSnapshot.isOnStartPage) "" else current.tabSnapshot.currentUrl
+            val updatedText = if (current.tabSnapshot.isOnStartPage) {
+                ""
             } else {
-                if (current.tabSnapshot.isOnStartPage) "" else current.tabSnapshot.currentUrl
+                current.tabSnapshot.currentUrl
             }
             current.copy(
                 isOmniboxFocused = focused,
@@ -115,16 +164,94 @@ class BrowserViewModel(
     fun submitOmnibox() {
         val raw = _uiState.value.omniboxText
         _uiState.update { it.copy(isOmniboxFocused = false, isOverflowMenuOpen = false) }
-        tabSession.loadInput(raw)
+        activeTabSession.loadInput(raw)
     }
 
+    /**
+     * Deep link eksternal masuk (ACTION_VIEW) selalu dibuka di tab NORMAL baru
+     * agar tidak pernah membajak sesi PRIVATE yang sedang aktif.
+     */
     fun handleIncomingIntentUrl(url: String) {
-        _uiState.update { it.copy(isOmniboxFocused = false, isOverflowMenuOpen = false) }
-        tabSession.loadUrlDirect(url)
+        _uiState.update {
+            it.copy(
+                isTabSwitcherOpen = false,
+                isOmniboxFocused = false,
+                isOverflowMenuOpen = false,
+                tabSwitcherSegment = SessionType.NORMAL,
+            )
+        }
+        tabManager.createTab(
+            sessionType = SessionType.NORMAL,
+            initialUrl = url,
+            selectImmediately = true,
+        )
     }
 
     fun setOverflowMenuOpen(open: Boolean) {
         _uiState.update { it.copy(isOverflowMenuOpen = open) }
+    }
+
+    fun openTabSwitcher() {
+        _uiState.update { current ->
+            current.copy(
+                isTabSwitcherOpen = true,
+                isOverflowMenuOpen = false,
+                isOmniboxFocused = false,
+                tabSwitcherSegment = current.activeSessionType,
+            )
+        }
+    }
+
+    fun closeTabSwitcher() {
+        _uiState.update { it.copy(isTabSwitcherOpen = false) }
+    }
+
+    fun selectSwitcherSegment(sessionType: SessionType) {
+        _uiState.update { it.copy(tabSwitcherSegment = sessionType) }
+    }
+
+    fun createNewTab(sessionType: SessionType) {
+        _uiState.update {
+            it.copy(
+                isTabSwitcherOpen = false,
+                isOverflowMenuOpen = false,
+                isOmniboxFocused = false,
+                tabSwitcherSegment = sessionType,
+            )
+        }
+        tabManager.createTab(
+            sessionType = sessionType,
+            initialUrl = null,
+            selectImmediately = true,
+        )
+    }
+
+    fun selectTab(tabId: TabId) {
+        _uiState.update {
+            it.copy(
+                isTabSwitcherOpen = false,
+                isOverflowMenuOpen = false,
+                isOmniboxFocused = false,
+            )
+        }
+        tabManager.selectTab(tabId)
+    }
+
+    fun closeTab(tabId: TabId) {
+        tabManager.closeTab(tabId)
+    }
+
+    fun burnPrivateTabs() {
+        _uiState.update {
+            it.copy(
+                isTabSwitcherOpen = false,
+                isOverflowMenuOpen = false,
+                isOmniboxFocused = false,
+                tabSwitcherSegment = SessionType.NORMAL,
+            )
+        }
+        tabManager.burnPrivateTabs()
+        emitSnackbar(R.string.snackbar_private_burned)
     }
 
     fun prepareCleanUrlForCopyOrShare(): String? {
@@ -146,18 +273,18 @@ class BrowserViewModel(
     }
 
     fun notifyExternalAppLaunchFailed() {
-        tabSession.dismissExternalAppPrompt()
+        activeTabSession.dismissExternalAppPrompt()
         emitSnackbar(R.string.snackbar_external_app_failed)
     }
 
     fun notifyNoExternalAppHandler() {
-        tabSession.dismissExternalAppPrompt()
+        activeTabSession.dismissExternalAppPrompt()
         emitSnackbar(R.string.snackbar_no_external_app_handler)
     }
 
     fun openFallbackWebUrlFromExternalPrompt(url: String) {
-        tabSession.dismissExternalAppPrompt()
-        tabSession.loadUrlDirect(url)
+        activeTabSession.dismissExternalAppPrompt()
+        activeTabSession.loadUrlDirect(url)
     }
 
     fun consumeSnackbar(eventId: String) {
@@ -172,56 +299,62 @@ class BrowserViewModel(
 
     /**
      * Prioritas Back sesuai UI_UX_DESIGN.md §6:
-     * 1. Tutup menu / external app sheet / permission dialog / banner blokir
+     * 1. Tutup Tab Switcher / Overflow Menu / External App / Permission / Blocked Banner
      * 2. Lepas fokus Omnibox
-     * 3. Batalkan SSL/HTTP interstitial atau mundur di riwayat WebView
-     * 4. Kembali ke Start Page jika sedang di halaman web tanpa riwayat mundur
+     * 3. Batalkan SSL/HTTP interstitial atau mundur riwayat WebView
+     * 4. Kembali ke Start Page tab aktif
      * 5. Return false agar Predictive Back sistem keluar dari Start Page
      */
     fun handleBackPressed(): Boolean {
         val current = _uiState.value
         val snapshot = current.tabSnapshot
+        val session = activeTabSession
 
+        if (current.isTabSwitcherOpen) {
+            closeTabSwitcher()
+            return true
+        }
         if (current.isOverflowMenuOpen) {
             _uiState.update { it.copy(isOverflowMenuOpen = false) }
             return true
         }
         if (snapshot.pendingExternalApp != null) {
-            tabSession.dismissExternalAppPrompt()
+            session.dismissExternalAppPrompt()
             return true
         }
         if (snapshot.pendingPermission != null) {
-            tabSession.resolvePermission(snapshot.pendingPermission.id, granted = false)
+            session.resolvePermission(snapshot.pendingPermission.id, granted = false)
             return true
         }
         if (snapshot.blockedNotice != null) {
-            tabSession.dismissBlockedNotice()
+            session.dismissBlockedNotice()
             return true
         }
         if (current.isOmniboxFocused) {
             onOmniboxFocusChanged(false)
             return true
         }
-        if (tabSession.goBack()) {
+        if (session.goBack()) {
             return true
         }
         if (!snapshot.isOnStartPage) {
-            tabSession.goToStartPage()
+            session.goToStartPage()
             return true
         }
         return false
     }
 
     fun onPause() {
-        tabSession.onPause()
+        activeTabSession.onPause()
     }
 
     fun onResume() {
-        tabSession.onResume()
+        activeTabSession.onResume()
     }
 
+    // TabManager dimiliki oleh AppContainer agar tab NORMAL tetap bertahan melintasi recreate Activity;
+    // tidak pernah memanggil tabManager.destroyAll() di onCleared().
     override fun onCleared() {
-        tabSession.destroy()
         super.onCleared()
     }
 

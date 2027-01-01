@@ -1,5 +1,8 @@
 package app.kestrel.browser.engine.webview
 
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -11,18 +14,20 @@ import app.kestrel.browser.core.model.WebPermissionKind
 import app.kestrel.browser.core.url.UrlClassifier
 import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.engine.contract.PermissionPrompt
+import java.lang.ref.WeakReference
 import java.util.UUID
 
 /**
- * WebChromeClient hardened dengan broker izin berantrean (satu aktif per tab):
+ * WebChromeClient hardened dengan broker izin berantrean dan routing tautan target="_blank" aman:
  * - Default DENY apabila tab tidak aktif, origin bukan HTTP/HTTPS valid, atau resource tidak dikenal.
- * - Seluruh PermissionRequest & GeolocationPermissions.Callback yang menggantung otomatis ditolak
- *   saat navigasi baru, detach, hide/cancel, atau destroy.
- * - Popup window (onCreateWindow) & JS modal dialog (alert/confirm/prompt) diblokir aman di Fase 1.
+ * - `onCreateWindow`: memblokir popup tanpa user gesture (`!isUserGesture`) serta tidak pernah membuat
+ *   WebView yatim (`return false`); tautan anchor dengan href valid diteruskan ke tab baru.
+ *   (Popup JS murni tanpa anchor href belum didukung hingga dukungan multi-window Fase 5.)
  */
 class KestrelWebChromeClient(
     private val callbacks: Callbacks,
     private val isSessionAttachedAndActive: () -> Boolean,
+    private val onOpenNewTabRequested: ((url: String) -> Unit)? = null,
 ) : WebChromeClient() {
 
     interface Callbacks {
@@ -47,7 +52,17 @@ class KestrelWebChromeClient(
         ) : PendingPermissionEntry
     }
 
+    private class FocusNodeHrefHandler : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            if (msg.what != MSG_FOCUS_NODE_HREF) return
+            val clientRef = msg.obj as? WeakReference<*> ?: return
+            val client = clientRef.get() as? KestrelWebChromeClient ?: return
+            client.handleFocusNodeHref(msg)
+        }
+    }
+
     private val pendingQueue = ArrayDeque<PendingPermissionEntry>()
+    private val hrefHandler = FocusNodeHrefHandler()
 
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
         callbacks.onProgressChanged(newProgress.coerceIn(0, 100))
@@ -192,7 +207,6 @@ class KestrelWebChromeClient(
                 }
             }
             is PendingPermissionEntry.GeolocationPermission -> {
-                // Phase 1: selalu retain=false (Izinkan Sekali, tidak disimpan lintas sesi)
                 invokeGeoSafely(entry.callback, entry.rawOrigin, allowed = allowNow)
             }
         }
@@ -200,6 +214,7 @@ class KestrelWebChromeClient(
     }
 
     fun denyAndClearAllPendingPermissions() {
+        hrefHandler.removeMessages(MSG_FOCUS_NODE_HREF)
         if (pendingQueue.isEmpty()) return
         val snapshot = pendingQueue.toList()
         pendingQueue.clear()
@@ -219,10 +234,40 @@ class KestrelWebChromeClient(
         view: WebView?,
         isDialog: Boolean,
         isUserGesture: Boolean,
-        resultMsg: android.os.Message?,
+        resultMsg: Message?,
     ): Boolean {
-        // Fase 1 single-tab: tolak seluruh popup agar tidak membajak tab aktif atau membocorkan WebView.
-        // Multi-tab popup routing akan disambungkan ke TabManager di Fase 2.
+        if (!isUserGesture || view == null || resultMsg == null || !isSessionAttachedAndActive()) {
+            KestrelLog.d(TAG) { "Blocked popup window without user gesture or active tab" }
+            return false
+        }
+
+        val openTabCallback = onOpenNewTabRequested ?: return false
+
+        val hitTest = try {
+            view.hitTestResult
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed reading HitTestResult in onCreateWindow" }
+            null
+        }
+
+        if (hitTest != null && hitTest.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+            val safeHref = UrlSanitizer.sanitizeIncomingExternalUrl(hitTest.extra)
+            if (safeHref != null) {
+                openTabCallback(safeHref)
+                return false
+            }
+        }
+
+        // Untuk SRC_IMAGE_ANCHOR_TYPE atau anchor terfokus, kirim WeakReference(this) agar tidak
+        // terkena premature GC sementara mencegah leak referensi WebChromeClient.
+        val hrefMessage = hrefHandler.obtainMessage(MSG_FOCUS_NODE_HREF, WeakReference(this))
+        try {
+            view.requestFocusNodeHref(hrefMessage)
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "requestFocusNodeHref threw exception" }
+        }
+
+        // Selalu kembalikan false agar tidak pernah membuat child WebView yatim.
         return false
     }
 
@@ -245,6 +290,14 @@ class KestrelWebChromeClient(
     ): Boolean {
         result?.cancel()
         return true
+    }
+
+    private fun handleFocusNodeHref(msg: Message) {
+        if (!isSessionAttachedAndActive()) return
+        val openTabCallback = onOpenNewTabRequested ?: return
+        val rawHref = msg.data?.getString("url")
+        val safeHref = UrlSanitizer.sanitizeIncomingExternalUrl(rawHref) ?: return
+        openTabCallback(safeHref)
     }
 
     private fun notifyHeadPrompt() {
@@ -273,5 +326,6 @@ class KestrelWebChromeClient(
 
     private companion object {
         const val TAG = "KestrelWebChromeClient"
+        const val MSG_FOCUS_NODE_HREF = 1001
     }
 }
