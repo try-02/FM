@@ -1,0 +1,118 @@
+package app.kestrel.browser.engine.contract
+
+import android.view.ViewGroup
+import app.kestrel.browser.core.model.BlockedSchemeReason
+import app.kestrel.browser.core.model.ConnectionSecurityState
+import app.kestrel.browser.core.model.EngineLoadError
+import app.kestrel.browser.core.model.InsecureHttpReason
+import app.kestrel.browser.core.model.MalformedUrlReason
+import app.kestrel.browser.core.model.SessionType
+import app.kestrel.browser.core.model.SslErrorReason
+import app.kestrel.browser.core.model.TabId
+import app.kestrel.browser.core.model.UrlWarnings
+import app.kestrel.browser.core.model.WebCapabilitySnapshot
+import app.kestrel.browser.core.model.WebPermissionKind
+import kotlinx.coroutines.flow.StateFlow
+
+data class SslErrorChallenge(
+    val hostPortKey: String,
+    val host: String,
+    val reason: SslErrorReason,
+)
+
+data class HttpWarningChallenge(
+    val httpUrl: String,
+    val host: String,
+    val reason: InsecureHttpReason,
+)
+
+data class ExternalAppPrompt(
+    val rawUri: String,
+    val scheme: String,
+    val displayTarget: String,
+)
+
+data class PermissionPrompt(
+    val id: String,
+    val originKey: String,
+    val host: String,
+    val kinds: List<WebPermissionKind>,
+)
+
+data class EngineErrorState(
+    val error: EngineLoadError,
+    val failingUrl: String?,
+    val displayHost: String,
+    val canRetry: Boolean,
+)
+
+sealed interface BlockedNotice {
+    data class SchemeBlocked(
+        val scheme: String,
+        val reason: BlockedSchemeReason,
+    ) : BlockedNotice
+
+    data class MalformedRejected(
+        val reason: MalformedUrlReason,
+    ) : BlockedNotice
+}
+
+data class TabNavigationSnapshot(
+    val tabId: TabId,
+    val sessionType: SessionType,
+    val isOnStartPage: Boolean = true,
+    val currentUrl: String = "",
+    val displayHost: String = "",
+    val title: String = "",
+    val progress: Int = 0,
+    val isLoading: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val securityState: ConnectionSecurityState = ConnectionSecurityState.NEUTRAL_START_PAGE,
+    val urlWarnings: UrlWarnings = UrlWarnings(),
+    val pendingSslError: SslErrorChallenge? = null,
+    val pendingHttpWarning: HttpWarningChallenge? = null,
+    val pendingExternalApp: ExternalAppPrompt? = null,
+    val pendingPermission: PermissionPrompt? = null,
+    val blockedNotice: BlockedNotice? = null,
+    val loadError: EngineErrorState? = null,
+    val isRendererDead: Boolean = false,
+)
+
+interface WebTabSession {
+    val tabId: TabId
+    val sessionType: SessionType
+    val state: StateFlow<TabNavigationSnapshot>
+
+    fun loadInput(rawInput: String)
+    fun loadUrlDirect(url: String)
+    fun reload()
+    fun stopLoading()
+    fun goBack(): Boolean
+    fun goForward(): Boolean
+    fun goToStartPage()
+
+    fun proceedPastSslError()
+    fun cancelSslError()
+    fun proceedInsecureHttp()
+    fun cancelInsecureHttp()
+
+    fun resolvePermission(promptId: String, granted: Boolean)
+    fun dismissExternalAppPrompt()
+    fun dismissBlockedNotice()
+    fun recoverFromRendererCrash()
+
+    fun attachToHost(container: ViewGroup)
+    fun detachFromHost()
+    fun onPause()
+    fun onResume()
+    fun destroy()
+}
+
+interface BrowserEngine {
+    val capabilities: WebCapabilitySnapshot
+
+    fun warmupAsync()
+    fun createSession(tabId: TabId, sessionType: SessionType): WebTabSession
+    fun clearSessionData(sessionType: SessionType)
+}
