@@ -2,6 +2,7 @@ package app.kestrel.browser.engine.tab
 
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
+import app.kestrel.browser.core.model.UserPreferences
 import app.kestrel.browser.engine.contract.TabLifecycleState
 import app.kestrel.browser.engine.contract.WebTabSession
 import kotlinx.coroutines.CoroutineScope
@@ -186,7 +187,6 @@ class TabManager(
             publishSnapshotLocked()
         }
 
-        // Hancurkan sesi terlebih dahulu sebelum menghapus profil/data privat!
         closingTab.session.destroy()
         if (shouldClearPrivateSession) {
             onPrivateSessionCleared()
@@ -225,12 +225,35 @@ class TabManager(
             publishSnapshotLocked()
         }
 
-        // Pastikan seluruh WebView privat sudah selesai di-destroy() sebelum memanggil pembersihan profil.
         for (tab in toDestroy) {
             tab.session.destroy()
         }
         if (shouldClearPrivateSession) {
             onPrivateSessionCleared()
+        }
+    }
+
+    fun applyPreferencesToAllSessions(prefs: UserPreferences) {
+        val sessionsSnapshot = synchronized(lock) {
+            orderedTabs.map { it.session }
+        }
+        for (session in sessionsSnapshot) {
+            session.applyPreferences(
+                javaScriptEnabled = prefs.javaScriptEnabled,
+                thirdPartyCookiesBlocked = prefs.thirdPartyCookiesBlocked,
+                safeBrowsingEnabled = prefs.safeBrowsingEnabled,
+            )
+        }
+    }
+
+    fun clearNormalWebStateAcrossTabs() {
+        val normalSessions = synchronized(lock) {
+            orderedTabs
+                .filter { it.session.sessionType == SessionType.NORMAL }
+                .map { it.session }
+        }
+        for (session in normalSessions) {
+            session.clearInMemoryWebStateForNormal()
         }
     }
 

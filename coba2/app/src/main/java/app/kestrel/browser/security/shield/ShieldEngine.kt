@@ -1,7 +1,6 @@
 package app.kestrel.browser.security.shield
 
 import app.kestrel.browser.core.model.SessionType
-import java.util.EnumMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -9,8 +8,9 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Inti pemblokir tracker/iklan Kestrel Shield (pure Kotlin JVM):
  * - Lock-free & bebas regex pada hot path `evaluateRequest` (dipanggil dari thread IO WebView).
- * - Allowlist per-situs terisolasi ketat antara SessionType.NORMAL dan SessionType.PRIVATE.
- * - Tidak melakukan logging URL/host dan tidak melakukan I/O disk.
+ * - Allowlist NORMAL memakai snapshot set immutable via AtomicReference sehingga `replaceAllowlist`
+ *   berlangsung atomik tanpa celah kosong.
+ * - Allowlist PRIVATE terpisah ketat di RAM saja; `replaceAllowlist` menolak SessionType.PRIVATE.
  */
 class ShieldEngine(
     initialMatcher: DomainMatcher = BuiltInShieldRules.buildDefaultMatcher(),
@@ -20,11 +20,8 @@ class ShieldEngine(
     private val matcherRef = AtomicReference(initialMatcher)
     private val globalEnabled = AtomicBoolean(initiallyEnabled)
 
-    private val allowlistBySession: Map<SessionType, MutableSet<String>> =
-        EnumMap<SessionType, MutableSet<String>>(SessionType::class.java).apply {
-            put(SessionType.NORMAL, ConcurrentHashMap.newKeySet())
-            put(SessionType.PRIVATE, ConcurrentHashMap.newKeySet())
-        }
+    private val normalAllowlistRef = AtomicReference<Set<String>>(emptySet())
+    private val privateAllowlist: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     val isEnabledGlobally: Boolean
         get() = globalEnabled.get()
@@ -39,26 +36,60 @@ class ShieldEngine(
 
     fun isSiteAllowlisted(sessionType: SessionType, host: String): Boolean {
         val normalized = DomainMatcher.normalizeHost(host) ?: return false
-        return allowlistBySession.getValue(sessionType).contains(normalized)
+        return when (sessionType) {
+            SessionType.NORMAL -> normalized in normalAllowlistRef.get()
+            SessionType.PRIVATE -> normalized in privateAllowlist
+        }
     }
 
     fun setSiteAllowlisted(sessionType: SessionType, host: String, allowed: Boolean): Boolean {
         val normalized = DomainMatcher.normalizeHost(host) ?: return false
-        val set = allowlistBySession.getValue(sessionType)
-        if (allowed) {
-            set.add(normalized)
-        } else {
-            set.remove(normalized)
+        when (sessionType) {
+            SessionType.NORMAL -> {
+                normalAllowlistRef.updateAndGet { current ->
+                    if (allowed) {
+                        if (normalized in current) current else current + normalized
+                    } else {
+                        if (normalized !in current) current else current - normalized
+                    }
+                }
+            }
+            SessionType.PRIVATE -> {
+                if (allowed) {
+                    privateAllowlist.add(normalized)
+                } else {
+                    privateAllowlist.remove(normalized)
+                }
+            }
         }
         return true
     }
 
+    /**
+     * Sinkronisasi daftar host pengecualian persisten dari database ke memori.
+     * Invariant keras: menolak SessionType.PRIVATE agar data persisten tidak pernah bocor ke sesi privat.
+     */
+    fun replaceAllowlist(sessionType: SessionType, hosts: Iterable<String>) {
+        if (sessionType != SessionType.NORMAL) {
+            return
+        }
+        val nextSet = LinkedHashSet<String>()
+        for (rawHost in hosts) {
+            DomainMatcher.normalizeHost(rawHost)?.let { nextSet.add(it) }
+        }
+        normalAllowlistRef.set(nextSet)
+    }
+
     fun clearSession(sessionType: SessionType) {
-        allowlistBySession.getValue(sessionType).clear()
+        when (sessionType) {
+            SessionType.NORMAL -> normalAllowlistRef.set(emptySet())
+            SessionType.PRIVATE -> privateAllowlist.clear()
+        }
     }
 
     fun clearAllSessions() {
-        allowlistBySession.values.forEach { it.clear() }
+        normalAllowlistRef.set(emptySet())
+        privateAllowlist.clear()
     }
 
     /**
@@ -80,7 +111,11 @@ class ShieldEngine(
         if (!pageUrl.isNullOrBlank()) {
             val pageHost = extractHttpHostFast(pageUrl)
             if (pageHost != null) {
-                if (pageHost in allowlistBySession.getValue(sessionType)) {
+                val isAllowlisted = when (sessionType) {
+                    SessionType.NORMAL -> pageHost in normalAllowlistRef.get()
+                    SessionType.PRIVATE -> pageHost in privateAllowlist
+                }
+                if (isAllowlisted) {
                     return ShieldDecision.Allow
                 }
                 if (DomainMatcher.areSameSite(pageHost, requestHost)) {

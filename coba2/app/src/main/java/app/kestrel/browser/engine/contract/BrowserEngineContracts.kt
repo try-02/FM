@@ -10,6 +10,7 @@ import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.SslErrorReason
 import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.core.model.UrlWarnings
+import app.kestrel.browser.core.model.UserPreferences
 import app.kestrel.browser.core.model.WebCapabilitySnapshot
 import app.kestrel.browser.core.model.WebPermissionKind
 import app.kestrel.browser.security.shield.ShieldHostStats
@@ -20,6 +21,14 @@ enum class TabLifecycleState {
     WARM,
     DISCARDED,
 }
+
+data class ClearBrowsingDataOptions(
+    val clearHistory: Boolean = false,
+    val clearNormalCookiesAndSiteData: Boolean = false,
+    val clearBookmarks: Boolean = false,
+    val clearNormalSiteSettings: Boolean = false,
+    val clearPrivateTabs: Boolean = false,
+)
 
 data class SslErrorChallenge(
     val hostPortKey: String,
@@ -104,6 +113,12 @@ interface WebTabSession {
     fun goForward(): Boolean
     fun goToStartPage()
     fun setShieldEnabledForCurrentSite(enabled: Boolean)
+    fun applyPreferences(
+        javaScriptEnabled: Boolean,
+        thirdPartyCookiesBlocked: Boolean,
+        safeBrowsingEnabled: Boolean,
+    )
+    fun clearInMemoryWebStateForNormal()
 
     fun proceedPastSslError()
     fun cancelSslError()
@@ -129,10 +144,12 @@ interface BrowserEngine {
     val isPrivateProfileIsolated: Boolean
 
     fun warmupAsync()
+    fun updatePreferences(prefs: UserPreferences)
     fun createSession(
         tabId: TabId,
         sessionType: SessionType,
         onOpenNewTabRequested: ((url: String, sessionType: SessionType) -> Unit)? = null,
     ): WebTabSession
     fun clearSessionData(sessionType: SessionType)
+    fun clearNormalCookiesAndSiteData()
 }

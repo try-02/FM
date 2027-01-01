@@ -73,6 +73,14 @@ class TabManagerTest {
 
         override fun setShieldEnabledForCurrentSite(enabled: Boolean) = Unit
 
+        override fun applyPreferences(
+            javaScriptEnabled: Boolean,
+            thirdPartyCookiesBlocked: Boolean,
+            safeBrowsingEnabled: Boolean,
+        ) = Unit
+
+        override fun clearInMemoryWebStateForNormal() = Unit
+
         override fun proceedPastSslError() = Unit
         override fun cancelSslError() = Unit
         override fun proceedInsecureHttp() = Unit

@@ -20,7 +20,7 @@ import app.kestrel.browser.security.shield.PrivacyScripts
  * - Zero @JavascriptInterface (hanya optional document-start Sec-GPC tanpa bridge)
  * - File & Content access dimatikan total
  * - Mixed content dilarang total (MIXED_CONTENT_NEVER_ALLOW)
- * - Third-party cookies dimatikan pada CookieManager profil terkait
+ * - Mendukung penerapan ulang preferensi runtime (JS, 3P cookie block, Safe Browsing)
  * - WebContentsDebugging strictly BuildConfig.DEBUG only
  */
 object WebViewFactory {
@@ -40,6 +40,8 @@ object WebViewFactory {
         applicationContext: Context,
         sessionType: SessionType,
         profileManager: ProfileManager,
+        javaScriptEnabled: Boolean = true,
+        thirdPartyCookiesBlocked: Boolean = true,
         safeBrowsingEnabled: Boolean = true,
         injectGpcScript: Boolean = true,
     ): CreatedWebView {
@@ -55,6 +57,8 @@ object WebViewFactory {
             sessionType = sessionType,
             isProfileIsolated = isProfileIsolated,
             profileManager = profileManager,
+            javaScriptEnabled = javaScriptEnabled,
+            thirdPartyCookiesBlocked = thirdPartyCookiesBlocked,
             safeBrowsingEnabled = safeBrowsingEnabled,
             injectGpcScript = injectGpcScript,
         )
@@ -64,6 +68,32 @@ object WebViewFactory {
             contextWrapper = contextWrapper,
             isProfileIsolated = isProfileIsolated,
         )
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun applyDynamicPreferences(
+        webView: WebView,
+        sessionType: SessionType,
+        isProfileIsolated: Boolean,
+        profileManager: ProfileManager,
+        javaScriptEnabled: Boolean,
+        thirdPartyCookiesBlocked: Boolean,
+        safeBrowsingEnabled: Boolean,
+    ) {
+        val settings = webView.settings
+        settings.javaScriptEnabled = javaScriptEnabled
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+            WebSettingsCompat.setSafeBrowsingEnabled(settings, safeBrowsingEnabled)
+        }
+
+        try {
+            profileManager
+                .getCookieManagerForSession(sessionType, isProfileIsolated)
+                ?.setAcceptThirdPartyCookies(webView, !thirdPartyCookiesBlocked)
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed to update third-party cookies setting" }
+        }
     }
 
     private fun ensureDebuggingFlag() {
@@ -76,18 +106,18 @@ object WebViewFactory {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun hardenSettings(
         webView: WebView,
         sessionType: SessionType,
         isProfileIsolated: Boolean,
         profileManager: ProfileManager,
+        javaScriptEnabled: Boolean,
+        thirdPartyCookiesBlocked: Boolean,
         safeBrowsingEnabled: Boolean,
         injectGpcScript: Boolean,
     ) {
         val settings = webView.settings
 
-        settings.javaScriptEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         applyLegacySecurityHardening(settings)
@@ -106,13 +136,19 @@ object WebViewFactory {
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
 
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
-            WebSettingsCompat.setSafeBrowsingEnabled(settings, safeBrowsingEnabled)
-        }
-
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED)) {
             WebSettingsCompat.setDownloadFaviconsEnabled(settings, false)
         }
+
+        applyDynamicPreferences(
+            webView = webView,
+            sessionType = sessionType,
+            isProfileIsolated = isProfileIsolated,
+            profileManager = profileManager,
+            javaScriptEnabled = javaScriptEnabled,
+            thirdPartyCookiesBlocked = thirdPartyCookiesBlocked,
+            safeBrowsingEnabled = safeBrowsingEnabled,
+        )
 
         if (injectGpcScript && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
@@ -124,14 +160,6 @@ object WebViewFactory {
             } catch (t: Throwable) {
                 KestrelLog.w(TAG, t) { "Failed to register GPC document-start script" }
             }
-        }
-
-        try {
-            profileManager
-                .getCookieManagerForSession(sessionType, isProfileIsolated)
-                ?.setAcceptThirdPartyCookies(webView, false)
-        } catch (t: Throwable) {
-            KestrelLog.w(TAG, t) { "Failed to disable third-party cookies" }
         }
 
         if (sessionType == SessionType.PRIVATE) {

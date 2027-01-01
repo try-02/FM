@@ -8,7 +8,12 @@ import app.kestrel.browser.core.dispatchers.AppDispatchers
 import app.kestrel.browser.core.dispatchers.DefaultAppDispatchers
 import app.kestrel.browser.core.log.KestrelLog
 import app.kestrel.browser.core.model.SessionType
+import app.kestrel.browser.core.model.UserPreferences
+import app.kestrel.browser.data.db.KestrelDatabase
+import app.kestrel.browser.data.preferences.UserPreferencesRepository
+import app.kestrel.browser.data.repository.BrowserDataRepository
 import app.kestrel.browser.engine.contract.BrowserEngine
+import app.kestrel.browser.engine.contract.ClearBrowsingDataOptions
 import app.kestrel.browser.engine.tab.TabManager
 import app.kestrel.browser.engine.webview.AndroidWebViewEngine
 import app.kestrel.browser.security.PolicyEngine
@@ -17,10 +22,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Manual Dependency Injection graph tingkat aplikasi (ADR-003).
+ * Menyambungkan DataStore Preferences, Room 3 Database, ShieldEngine, PolicyEngine,
+ * BrowserEngine, dan TabManager secara non-blocking (nol runBlocking di Main Thread).
  */
 class AppContainer(
     applicationContext: Context,
@@ -31,6 +43,21 @@ class AppContainer(
     private val appContext: Context = applicationContext.applicationContext
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
 
+    val preferencesRepository: UserPreferencesRepository = UserPreferencesRepository(appContext)
+    val database: KestrelDatabase = KestrelDatabase.getInstance(appContext)
+    val dataRepository: BrowserDataRepository = BrowserDataRepository(
+        bookmarkDao = database.bookmarkDao(),
+        historyDao = database.historyDao(),
+        siteSettingDao = database.siteSettingDao(),
+    )
+
+    val currentPreferences: StateFlow<UserPreferences> = preferencesRepository.preferences
+        .stateIn(
+            scope = appScope,
+            started = SharingStarted.Eagerly,
+            initialValue = UserPreferences(),
+        )
+
     val policyEngine: PolicyEngine = PolicyEngine()
     val shieldEngine: ShieldEngine = ShieldEngine()
 
@@ -39,6 +66,8 @@ class AppContainer(
         dispatchers = dispatchers,
         policyEngine = policyEngine,
         shieldEngine = shieldEngine,
+        onPageVisitedForHistory = ::recordHistoryVisitAsync,
+        onNormalSiteShieldChanged = ::persistNormalSiteShieldAsync,
     )
 
     private val _webNewTabEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -62,6 +91,82 @@ class AppContainer(
             },
             scope = appScope,
         )
+
+        appScope.launch {
+            currentPreferences.collect { prefs ->
+                browserEngine.updatePreferences(prefs)
+                tabManager.applyPreferencesToAllSessions(prefs)
+            }
+        }
+
+        appScope.launch {
+            dataRepository.observeNormalShieldPausedHosts().collect { pausedHosts ->
+                shieldEngine.replaceAllowlist(SessionType.NORMAL, pausedHosts)
+            }
+        }
+    }
+
+    suspend fun clearBrowsingData(options: ClearBrowsingDataOptions) {
+        if (options.clearPrivateTabs) {
+            withContext(dispatchers.mainImmediate) {
+                tabManager.burnPrivateTabs()
+            }
+        }
+        if (options.clearHistory) {
+            withContext(dispatchers.io) {
+                dataRepository.clearHistoryAll()
+            }
+        }
+        if (options.clearBookmarks) {
+            withContext(dispatchers.io) {
+                dataRepository.clearAllBookmarks()
+            }
+        }
+        if (options.clearNormalSiteSettings) {
+            withContext(dispatchers.io) {
+                dataRepository.clearAllSiteSettings()
+            }
+            shieldEngine.clearSession(SessionType.NORMAL)
+            policyEngine.clearSession(SessionType.NORMAL)
+            withContext(dispatchers.mainImmediate) {
+                tabManager.applyPreferencesToAllSessions(currentPreferences.value)
+            }
+        }
+        if (options.clearNormalCookiesAndSiteData) {
+            withContext(dispatchers.mainImmediate) {
+                browserEngine.clearNormalCookiesAndSiteData()
+                tabManager.clearNormalWebStateAcrossTabs()
+            }
+        }
+    }
+
+    private fun recordHistoryVisitAsync(
+        sessionType: SessionType,
+        url: String,
+        title: String,
+    ) {
+        if (sessionType != SessionType.NORMAL) return
+        val timestamp = System.currentTimeMillis()
+        appScope.launch(dispatchers.io) {
+            dataRepository.recordHistoryVisit(
+                sessionType = SessionType.NORMAL,
+                rawUrl = url,
+                rawTitle = title,
+                nowMillis = timestamp,
+            )
+        }
+    }
+
+    private fun persistNormalSiteShieldAsync(host: String, paused: Boolean) {
+        val timestamp = System.currentTimeMillis()
+        appScope.launch(dispatchers.io) {
+            dataRepository.setSiteShieldPaused(
+                sessionType = SessionType.NORMAL,
+                rawHost = host,
+                paused = paused,
+                nowMillis = timestamp,
+            )
+        }
     }
 
     private fun handleOpenNewTab(safeUrl: String, requestedType: SessionType) {

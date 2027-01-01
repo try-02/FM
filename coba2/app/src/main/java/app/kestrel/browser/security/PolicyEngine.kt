@@ -9,22 +9,35 @@ import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.url.UrlSanitizer
 import java.util.EnumMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Single source of truth untuk kebijakan navigasi top-level, HTTPS-First, isolasi sesi HTTP/SSL,
  * serta gerbang skema berbahaya dan skema aplikasi eksternal.
+ * Mendukung pembaruan runtime preferensi HTTPS-First tanpa perlu restart aplikasi.
  */
 class PolicyEngine(
     val sslTrustPolicy: SslTrustPolicy = SslTrustPolicy(),
-    private val httpsFirstEnabled: Boolean = true,
-    private val strictLocalHttpConfirm: Boolean = true,
+    httpsFirstEnabled: Boolean = true,
+    strictLocalHttpConfirm: Boolean = true,
 ) {
+
+    private val httpsFirstEnabledRef = AtomicBoolean(httpsFirstEnabled)
+    private val strictLocalHttpConfirmRef = AtomicBoolean(strictLocalHttpConfirm)
 
     private val httpExceptionsBySession: Map<SessionType, MutableSet<String>> =
         EnumMap<SessionType, MutableSet<String>>(SessionType::class.java).apply {
             put(SessionType.NORMAL, ConcurrentHashMap.newKeySet())
             put(SessionType.PRIVATE, ConcurrentHashMap.newKeySet())
         }
+
+    fun updateSettings(
+        httpsFirstEnabled: Boolean,
+        strictLocalHttpConfirm: Boolean,
+    ) {
+        httpsFirstEnabledRef.set(httpsFirstEnabled)
+        strictLocalHttpConfirmRef.set(strictLocalHttpConfirm)
+    }
 
     fun evaluateTopLevelNavigation(
         sessionType: SessionType,
@@ -187,7 +200,7 @@ class PolicyEngine(
         }
 
         if (info.warnings.isLocalNetworkOrLoopback) {
-            return if (strictLocalHttpConfirm) {
+            return if (strictLocalHttpConfirmRef.get()) {
                 NavigationPolicyDecision.ConfirmInsecureHttp(
                     httpUrl = info.normalizedUrl,
                     host = info.displayHost,
@@ -201,7 +214,7 @@ class PolicyEngine(
             }
         }
 
-        return if (httpsFirstEnabled) {
+        return if (httpsFirstEnabledRef.get()) {
             NavigationPolicyDecision.AllowWebNavigation(
                 url = UrlSanitizer.buildHttpsUpgradeUrl(info),
                 upgradedFromHttp = true,

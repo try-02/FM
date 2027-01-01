@@ -1,6 +1,8 @@
 package app.kestrel.browser.engine.webview
 
 import android.content.Context
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.webkit.WebViewDatabase
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewOutcomeReceiver
@@ -11,6 +13,7 @@ import app.kestrel.browser.core.dispatchers.AppDispatchers
 import app.kestrel.browser.core.log.KestrelLog
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
+import app.kestrel.browser.core.model.UserPreferences
 import app.kestrel.browser.core.model.WebCapabilitySnapshot
 import app.kestrel.browser.engine.contract.BrowserEngine
 import app.kestrel.browser.engine.contract.WebTabSession
@@ -22,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Implementasi BrowserEngine berbasis Android System WebView + androidx.webkit:1.18.0
- * dengan isolasi ProfileStore dan Kestrel ShieldEngine terintegrasi.
+ * dengan isolasi ProfileStore, Kestrel ShieldEngine, serta sinkronisasi preferensi runtime.
  */
 class AndroidWebViewEngine(
     applicationContext: Context,
@@ -30,11 +33,15 @@ class AndroidWebViewEngine(
     private val policyEngine: PolicyEngine,
     private val shieldEngine: ShieldEngine = ShieldEngine(),
     private val profileManager: ProfileManager = ProfileManager(),
-    private val safeBrowsingEnabledByDefault: Boolean = true,
+    private val onPageVisitedForHistory: ((sessionType: SessionType, url: String, title: String) -> Unit)? = null,
+    private val onNormalSiteShieldChanged: ((host: String, paused: Boolean) -> Unit)? = null,
 ) : BrowserEngine {
 
     private val appContext = applicationContext.applicationContext
     private val warmupStarted = AtomicBoolean(false)
+
+    @Volatile
+    private var currentPreferences: UserPreferences = UserPreferences()
 
     override val capabilities: WebCapabilitySnapshot by lazy {
         WebViewCapability.inspect(appContext)
@@ -92,6 +99,15 @@ class AndroidWebViewEngine(
         }
     }
 
+    override fun updatePreferences(prefs: UserPreferences) {
+        currentPreferences = prefs
+        policyEngine.updateSettings(
+            httpsFirstEnabled = prefs.httpsFirstEnabled,
+            strictLocalHttpConfirm = prefs.strictLocalHttpConfirm,
+        )
+        shieldEngine.setGlobalEnabled(prefs.shieldEnabledGlobally)
+    }
+
     override fun createSession(
         tabId: TabId,
         sessionType: SessionType,
@@ -104,7 +120,10 @@ class AndroidWebViewEngine(
             policyEngine = policyEngine,
             profileManager = profileManager,
             shieldEngine = shieldEngine,
-            safeBrowsingEnabled = safeBrowsingEnabledByDefault,
+            searchTemplateProvider = { currentPreferences.searchEngine.searchTemplate },
+            preferencesProvider = { currentPreferences },
+            onPageVisitedForHistory = onPageVisitedForHistory,
+            onNormalSiteShieldChanged = onNormalSiteShieldChanged,
             onOpenNewTabRequested = onOpenNewTabRequested,
         )
     }
@@ -122,6 +141,33 @@ class AndroidWebViewEngine(
                 KestrelLog.w(TAG, t) { "Failed to clear WebView form data" }
             }
             profileManager.wipeAndDeletePrivateProfile()
+        }
+    }
+
+    /**
+     * Menghapus cookie & penyimpanan situs untuk profil default (NORMAL) saja
+     * tanpa menyentuh profil `kestrel_private` pada ProfileStore.
+     */
+    override fun clearNormalCookiesAndSiteData() {
+        try {
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.removeAllCookies(null)
+            cookieManager.flush()
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed clearing normal CookieManager" }
+        }
+        try {
+            WebStorage.getInstance().deleteAllData()
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed clearing normal WebStorage" }
+        }
+        try {
+            if (WebViewCompat.getCurrentWebViewPackage(appContext) != null) {
+                @Suppress("DEPRECATION")
+                WebViewDatabase.getInstance(appContext).clearFormData()
+            }
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed clearing normal WebViewDatabase form data" }
         }
     }
 
