@@ -52,6 +52,8 @@ jobs:
           status=0
           ./gradlew assembleRelease -PcomposeReports=true \
             --continue --no-daemon --stacktrace --console=plain || status=$?
+          # Gagalkan job jika Gradle gagal, agar tidak lanjut ke upload APK kosong
+          exit $status
 
       - name: Beri nama APK
         if: ${{ !cancelled() }}
@@ -67,8 +69,9 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
+          # PERBAIKAN: samakan dengan nama file hasil langkah "Beri nama APK"
           path: ${{ runner.temp }}/kestrel-release-${{ github.run_number }}.apk
-          archive: false
+          # archive: false  <-- dihapus, tidak valid di upload-artifact v4+
           retention-days: 7
           if-no-files-found: warn
 
