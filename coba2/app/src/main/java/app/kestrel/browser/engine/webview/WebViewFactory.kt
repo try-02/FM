@@ -7,15 +7,17 @@ import android.view.View
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.kestrel.browser.BuildConfig
 import app.kestrel.browser.core.log.KestrelLog
 import app.kestrel.browser.core.model.SessionType
+import app.kestrel.browser.security.shield.PrivacyScripts
 
 /**
  * Factory terpusat pembuatan & hardening instance WebView sesuai SECURITY_PRIVACY.md §2.1:
  * - Mengaitkan ProfileStore sebelum menyentuh WebSettings/navigasi
- * - Zero @JavascriptInterface
+ * - Zero @JavascriptInterface (hanya optional document-start Sec-GPC tanpa bridge)
  * - File & Content access dimatikan total
  * - Mixed content dilarang total (MIXED_CONTENT_NEVER_ALLOW)
  * - Third-party cookies dimatikan pada CookieManager profil terkait
@@ -39,13 +41,13 @@ object WebViewFactory {
         sessionType: SessionType,
         profileManager: ProfileManager,
         safeBrowsingEnabled: Boolean = true,
+        injectGpcScript: Boolean = true,
     ): CreatedWebView {
         ensureDebuggingFlag()
 
         val contextWrapper = MutableContextWrapper(applicationContext.applicationContext)
         val webView = WebView(contextWrapper)
 
-        // Wajib dipanggil sebelum mengakses webView.settings atau CookieManager.
         val isProfileIsolated = profileManager.assignProfileIfSupported(webView, sessionType)
 
         hardenSettings(
@@ -54,6 +56,7 @@ object WebViewFactory {
             isProfileIsolated = isProfileIsolated,
             profileManager = profileManager,
             safeBrowsingEnabled = safeBrowsingEnabled,
+            injectGpcScript = injectGpcScript,
         )
 
         return CreatedWebView(
@@ -66,7 +69,6 @@ object WebViewFactory {
     private fun ensureDebuggingFlag() {
         if (debuggingConfigured) return
         try {
-            // Wajib false di release build!
             WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
             debuggingConfigured = true
         } catch (t: Throwable) {
@@ -81,6 +83,7 @@ object WebViewFactory {
         isProfileIsolated: Boolean,
         profileManager: ProfileManager,
         safeBrowsingEnabled: Boolean,
+        injectGpcScript: Boolean,
     ) {
         val settings = webView.settings
 
@@ -109,6 +112,18 @@ object WebViewFactory {
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED)) {
             WebSettingsCompat.setDownloadFaviconsEnabled(settings, false)
+        }
+
+        if (injectGpcScript && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    PrivacyScripts.GPC_DOCUMENT_START_SCRIPT,
+                    PrivacyScripts.ALLOWED_ORIGIN_RULES_ALL,
+                )
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed to register GPC document-start script" }
+            }
         }
 
         try {

@@ -26,19 +26,24 @@ import app.kestrel.browser.core.model.UrlWarnings
 import app.kestrel.browser.core.url.UrlClassifier
 import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.security.PolicyEngine
+import app.kestrel.browser.security.shield.PrivacyScripts
+import app.kestrel.browser.security.shield.ShieldDecision
+import app.kestrel.browser.security.shield.ShieldEngine
+import app.kestrel.browser.security.shield.ShieldRuleCategory
 import java.io.ByteArrayInputStream
 
 /**
- * WebViewClientCompat hardened:
+ * WebViewClientCompat hardened dengan Kestrel Shield:
  * - Memeriksa ulang seluruh navigasi main-frame & iframe terhadap PolicyEngine
- * - Melindungi HTTPS-First terhadap loop redirect downgrade http <-> https
- * - Default strict handler.cancel() pada onReceivedSslError; bypass hanya untuk main-frame target aktif
- *   yang disetujui secara eksplisit pada SslTrustPolicy
- * - Menangani onRenderProcessGone secara aman agar proses aplikasi tidak ikut mati
+ * - Memblokir subresource tracker/iklan secara non-blocking pada shouldInterceptRequest
+ *   tanpa pernah memanggil view.url pada background thread IO WebView
+ * - Menyertakan header Sec-GPC: 1 untuk navigasi top-level saat Shield aktif
+ * - Default strict handler.cancel() pada onReceivedSslError
  */
 class KestrelWebViewClient(
     private val sessionType: SessionType,
     private val policyEngine: PolicyEngine,
+    private val shieldEngine: ShieldEngine,
     private val callbacks: Callbacks,
 ) : WebViewClientCompat() {
 
@@ -56,6 +61,8 @@ class KestrelWebViewClient(
         fun onMainFrameLoadError(error: EngineLoadError, failingUrl: String?, displayHost: String, canRetry: Boolean)
         fun onSafeBrowsingBlocked(failingUrl: String?, displayHost: String)
         fun onRendererProcessGone(didCrash: Boolean)
+        fun onTrackerBlocked(matchedDomain: String, category: ShieldRuleCategory)
+        fun onResetShieldStats()
     }
 
     private data class PendingHttpsUpgrade(
@@ -70,10 +77,21 @@ class KestrelWebViewClient(
     private var pendingHttpsUpgrade: PendingHttpsUpgrade? = null
     private val attemptedUpgradeHostPorts = mutableSetOf<String>()
     private var currentLoadHadBlockingEvent = false
+    private var statsResetForPendingNavigation = false
+
+    fun buildHeadersForMainFrameLoad(targetUrl: String): Map<String, String> {
+        if (!shieldEngine.isEnabledGlobally) return emptyMap()
+        val info = UrlClassifier.parseUrlInfo(targetUrl) ?: return emptyMap()
+        if (shieldEngine.isSiteAllowlisted(sessionType, info.host)) {
+            return emptyMap()
+        }
+        return mapOf(PrivacyScripts.SEC_GPC_HEADER_NAME to PrivacyScripts.SEC_GPC_HEADER_VALUE)
+    }
 
     fun prepareUserNavigation(targetUrl: String, originalHttpUrl: String? = null) {
         activeMainFrameTargetUrl = targetUrl
         currentLoadHadBlockingEvent = false
+        statsResetForPendingNavigation = true
         attemptedUpgradeHostPorts.clear()
         if (originalHttpUrl != null) {
             val hostPortHttp = UrlSanitizer.extractHostPortKey(originalHttpUrl)
@@ -90,6 +108,7 @@ class KestrelWebViewClient(
         } else {
             pendingHttpsUpgrade = null
         }
+        callbacks.onResetShieldStats()
     }
 
     fun clearPendingStateForStartPage() {
@@ -97,12 +116,12 @@ class KestrelWebViewClient(
         pendingHttpsUpgrade = null
         attemptedUpgradeHostPorts.clear()
         currentLoadHadBlockingEvent = false
+        statsResetForPendingNavigation = false
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val rawUrl = request.url?.toString().orEmpty()
 
-        // Subframe / iframe: hanya izinkan http/https valid; blokir external app launch & skema berbahaya.
         if (!request.isForMainFrame) {
             val scheme = request.url?.scheme?.lowercase().orEmpty()
             if (scheme != "http" && scheme != "https") {
@@ -112,9 +131,6 @@ class KestrelWebViewClient(
             return UrlSanitizer.parseHttpOrHttpsUrl(rawUrl) !is UrlSanitizer.ParseOutcome.Valid
         }
 
-        // Penjaga Loop Downgrade HTTPS-First:
-        // Jika server merespons upaya upgrade https:// dengan redirect kembali ke http:// pada hostPortKey
-        // yang sudah dicoba upgrade pada rantai navigasi ini, hentikan loop & minta konfirmasi HTTP.
         val upgradeState = pendingHttpsUpgrade
         val parsedIncoming = (UrlSanitizer.parseHttpOrHttpsUrl(rawUrl) as? UrlSanitizer.ParseOutcome.Valid)?.info
         if (parsedIncoming != null && parsedIncoming.scheme == "http") {
@@ -123,6 +139,7 @@ class KestrelWebViewClient(
                 KestrelLog.d(TAG) { "HTTPS-First downgrade redirect loop intercepted" }
                 pendingHttpsUpgrade = null
                 currentLoadHadBlockingEvent = true
+                statsResetForPendingNavigation = false
                 view.stopLoading()
                 val fallbackDecision = policyEngine.onHttpsUpgradeFailed(sessionType, parsedIncoming.normalizedUrl)
                 dispatchPolicyDecision(fallbackDecision)
@@ -137,6 +154,7 @@ class KestrelWebViewClient(
                     if (hostPortHttp != null && hostPortHttp in attemptedUpgradeHostPorts) {
                         pendingHttpsUpgrade = null
                         currentLoadHadBlockingEvent = true
+                        statsResetForPendingNavigation = false
                         view.stopLoading()
                         dispatchPolicyDecision(
                             policyEngine.onHttpsUpgradeFailed(sessionType, decision.originalHttpUrl),
@@ -153,16 +171,21 @@ class KestrelWebViewClient(
                     }
                     activeMainFrameTargetUrl = decision.url
                     currentLoadHadBlockingEvent = false
+                    statsResetForPendingNavigation = true
+                    callbacks.onResetShieldStats()
                     callbacks.onRequestLoadUpgradedHttps(decision.url)
                     true
                 } else {
                     activeMainFrameTargetUrl = decision.url
                     currentLoadHadBlockingEvent = false
+                    statsResetForPendingNavigation = true
+                    callbacks.onResetShieldStats()
                     false
                 }
             }
             else -> {
                 currentLoadHadBlockingEvent = true
+                statsResetForPendingNavigation = false
                 dispatchPolicyDecision(decision)
                 true
             }
@@ -171,7 +194,7 @@ class KestrelWebViewClient(
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         val req = request ?: return null
-        val url = req.url?.toString() ?: return forbiddenResponse()
+        val url = req.url?.toString() ?: return forbiddenResponse("Forbidden")
 
         if (req.isForMainFrame && url.equals("about:blank", ignoreCase = true)) {
             return null
@@ -179,8 +202,21 @@ class KestrelWebViewClient(
 
         if (!policyEngine.evaluateSubresourceScheme(url)) {
             KestrelLog.d(TAG) { "Blocked subresource with disallowed scheme" }
-            return forbiddenResponse()
+            return forbiddenResponse("Forbidden")
         }
+
+        // Jalankan di background IO thread tanpa memanggil view?.url dan tanpa logging URL/domain.
+        val shieldDecision = shieldEngine.evaluateRequest(
+            sessionType = sessionType,
+            pageUrl = activeMainFrameTargetUrl,
+            requestUrl = url,
+            isMainFrame = req.isForMainFrame,
+        )
+        if (shieldDecision is ShieldDecision.Block) {
+            callbacks.onTrackerBlocked(shieldDecision.matchedDomain, shieldDecision.category)
+            return forbiddenResponse("Blocked by Kestrel Shield")
+        }
+
         return null
     }
 
@@ -191,6 +227,14 @@ class KestrelWebViewClient(
         }
         activeMainFrameTargetUrl = url
         currentLoadHadBlockingEvent = false
+
+        // Hanya reset di onPageStarted jika navigasi tidak melalui prepareUserNavigation/shouldOverrideUrlLoading
+        // (misalnya goBack, goForward, atau form submission), agar counter awal tidak terhapus ganda.
+        if (statsResetForPendingNavigation) {
+            statsResetForPendingNavigation = false
+        } else {
+            callbacks.onResetShieldStats()
+        }
 
         val parsed = UrlClassifier.parseUrlInfo(url)
         val displayHost = parsed?.displayHost.orEmpty()
@@ -295,12 +339,12 @@ class KestrelWebViewClient(
             return
         }
 
-        // Default strict cancel. Subresource dari origin berbeda diblokir diam-diam tanpa bypass.
         handler.cancel()
 
         if (matchesActiveMainFrame) {
             pendingHttpsUpgrade = null
             currentLoadHadBlockingEvent = true
+            statsResetForPendingNavigation = false
             callbacks.onRequireSslConfirmation(
                 hostPortKey = errorHostPortKey,
                 host = errorInfo.displayHost,
@@ -325,7 +369,6 @@ class KestrelWebViewClient(
             WebViewClient.ERROR_UNKNOWN
         }
 
-        // Abaikan pembatalan yang sengaja dipicu stopLoading()/navigation replacement
         if (errorCode == WebViewClient.ERROR_UNKNOWN && currentLoadHadBlockingEvent) {
             return
         }
@@ -335,6 +378,7 @@ class KestrelWebViewClient(
         if (upgradeState != null && shouldOfferHttpFallbackForError(errorCode)) {
             pendingHttpsUpgrade = null
             currentLoadHadBlockingEvent = true
+            statsResetForPendingNavigation = false
             val fallbackDecision = policyEngine.onHttpsUpgradeFailed(
                 sessionType = sessionType,
                 originalHttpUrl = upgradeState.originalHttpUrl,
@@ -345,6 +389,7 @@ class KestrelWebViewClient(
 
         pendingHttpsUpgrade = null
         currentLoadHadBlockingEvent = true
+        statsResetForPendingNavigation = false
         val failingInfo = UrlClassifier.parseUrlInfo(requestUrl)
         callbacks.onMainFrameLoadError(
             error = mapEngineLoadError(errorCode),
@@ -366,6 +411,7 @@ class KestrelWebViewClient(
         if (request.isForMainFrame) {
             pendingHttpsUpgrade = null
             currentLoadHadBlockingEvent = true
+            statsResetForPendingNavigation = false
             val info = UrlClassifier.parseUrlInfo(request.url?.toString())
             callbacks.onSafeBrowsingBlocked(
                 failingUrl = info?.normalizedUrl,
@@ -379,8 +425,8 @@ class KestrelWebViewClient(
         KestrelLog.e(TAG) { "WebView render process gone: didCrash=$didCrash" }
         pendingHttpsUpgrade = null
         currentLoadHadBlockingEvent = true
+        statsResetForPendingNavigation = false
         callbacks.onRendererProcessGone(didCrash = didCrash)
-        // Return true agar sistem tidak menghentikan proses aplikasi Kestrel Browser.
         return true
     }
 
@@ -458,12 +504,12 @@ class KestrelWebViewClient(
         }
     }
 
-    private fun forbiddenResponse(): WebResourceResponse {
+    private fun forbiddenResponse(reasonPhrase: String): WebResourceResponse {
         return WebResourceResponse(
             "text/plain",
             "utf-8",
             403,
-            "Forbidden",
+            reasonPhrase,
             emptyMap(),
             ByteArrayInputStream(ByteArray(0)),
         )

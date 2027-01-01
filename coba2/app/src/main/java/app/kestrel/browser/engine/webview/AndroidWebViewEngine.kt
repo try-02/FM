@@ -15,18 +15,20 @@ import app.kestrel.browser.core.model.WebCapabilitySnapshot
 import app.kestrel.browser.engine.contract.BrowserEngine
 import app.kestrel.browser.engine.contract.WebTabSession
 import app.kestrel.browser.security.PolicyEngine
+import app.kestrel.browser.security.shield.ShieldEngine
 import kotlinx.coroutines.asExecutor
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Implementasi BrowserEngine berbasis Android System WebView + androidx.webkit:1.18.0
- * dengan isolasi ProfileStore melalui ProfileManager untuk sesi PRIVATE.
+ * dengan isolasi ProfileStore dan Kestrel ShieldEngine terintegrasi.
  */
 class AndroidWebViewEngine(
     applicationContext: Context,
     private val dispatchers: AppDispatchers,
     private val policyEngine: PolicyEngine,
+    private val shieldEngine: ShieldEngine = ShieldEngine(),
     private val profileManager: ProfileManager = ProfileManager(),
     private val safeBrowsingEnabledByDefault: Boolean = true,
 ) : BrowserEngine {
@@ -101,6 +103,7 @@ class AndroidWebViewEngine(
             sessionType = sessionType,
             policyEngine = policyEngine,
             profileManager = profileManager,
+            shieldEngine = shieldEngine,
             safeBrowsingEnabled = safeBrowsingEnabledByDefault,
             onOpenNewTabRequested = onOpenNewTabRequested,
         )
@@ -108,6 +111,7 @@ class AndroidWebViewEngine(
 
     override fun clearSessionData(sessionType: SessionType) {
         policyEngine.clearSession(sessionType)
+        shieldEngine.clearSession(sessionType)
         if (sessionType == SessionType.PRIVATE) {
             try {
                 if (WebViewCompat.getCurrentWebViewPackage(appContext) != null) {

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -74,6 +75,7 @@ import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +96,7 @@ import app.kestrel.browser.ui.overlays.EngineErrorInterstitial
 import app.kestrel.browser.ui.overlays.ExternalAppConfirmDialog
 import app.kestrel.browser.ui.overlays.InsecureHttpInterstitial
 import app.kestrel.browser.ui.overlays.PermissionPromptDialog
+import app.kestrel.browser.ui.overlays.SiteInfoSheet
 import app.kestrel.browser.ui.overlays.SslErrorInterstitial
 import app.kestrel.browser.ui.tabs.TabSwitcherSheet
 import app.kestrel.browser.ui.theme.KestrelThemeDefaults
@@ -106,6 +109,9 @@ fun BrowserScreen(
     onOmniboxTextChanged: (String) -> Unit,
     onSubmitOmnibox: () -> Unit,
     onOverflowMenuOpenChanged: (Boolean) -> Unit,
+    onOpenSiteInfoSheet: () -> Unit,
+    onCloseSiteInfoSheet: () -> Unit,
+    onToggleShieldForSite: (Boolean) -> Unit,
     onOpenTabSwitcher: () -> Unit,
     onCloseTabSwitcher: () -> Unit,
     onSelectSwitcherSegment: (SessionType) -> Unit,
@@ -151,6 +157,7 @@ fun BrowserScreen(
                             onOmniboxFocusChanged = onOmniboxFocusChanged,
                             onOmniboxTextChanged = onOmniboxTextChanged,
                             onSubmitOmnibox = onSubmitOmnibox,
+                            onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                             onReloadOrStop = {
                                 if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
                             },
@@ -209,6 +216,7 @@ fun BrowserScreen(
                             onOmniboxFocusChanged = onOmniboxFocusChanged,
                             onOmniboxTextChanged = onOmniboxTextChanged,
                             onSubmitOmnibox = onSubmitOmnibox,
+                            onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                             onReloadOrStop = {
                                 if (snapshot.isLoading) tabSession.stopLoading() else tabSession.reload()
                             },
@@ -225,6 +233,19 @@ fun BrowserScreen(
                     }
                 }
             }
+        }
+
+        if (uiState.isSiteInfoSheetOpen && !snapshot.isOnStartPage) {
+            SiteInfoSheet(
+                snapshot = snapshot,
+                isDocumentStartScriptSupported = uiState.isDocumentStartScriptSupported,
+                onToggleShield = onToggleShieldForSite,
+                onCopyCleanUrl = {
+                    onCopyCleanUrl()
+                    onCloseSiteInfoSheet()
+                },
+                onDismiss = onCloseSiteInfoSheet,
+            )
         }
 
         if (uiState.isTabSwitcherOpen) {
@@ -566,6 +587,7 @@ private fun BottomBrowserToolbar(
     onOmniboxFocusChanged: (Boolean) -> Unit,
     onOmniboxTextChanged: (String) -> Unit,
     onSubmitOmnibox: () -> Unit,
+    onOpenSiteInfoSheet: () -> Unit,
     onReloadOrStop: () -> Unit,
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
@@ -600,6 +622,7 @@ private fun BottomBrowserToolbar(
                 onFocusChanged = onOmniboxFocusChanged,
                 onTextChanged = onOmniboxTextChanged,
                 onSubmit = onSubmitOmnibox,
+                onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                 modifier = Modifier.weight(1f),
             )
 
@@ -635,6 +658,7 @@ private fun BottomBrowserToolbar(
                     onBackClick = onBackClick,
                     onForwardClick = onForwardClick,
                     onHomeClick = onHomeClick,
+                    onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                     onCreateNewTab = onCreateNewTab,
                     onBurnPrivateTabs = onBurnPrivateTabs,
                     onCopyCleanUrl = onCopyCleanUrl,
@@ -651,6 +675,7 @@ private fun TopBrowserToolbar(
     onOmniboxFocusChanged: (Boolean) -> Unit,
     onOmniboxTextChanged: (String) -> Unit,
     onSubmitOmnibox: () -> Unit,
+    onOpenSiteInfoSheet: () -> Unit,
     onReloadOrStop: () -> Unit,
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
@@ -722,6 +747,7 @@ private fun TopBrowserToolbar(
                 onFocusChanged = onOmniboxFocusChanged,
                 onTextChanged = onOmniboxTextChanged,
                 onSubmit = onSubmitOmnibox,
+                onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                 modifier = Modifier.weight(1f),
             )
 
@@ -751,6 +777,7 @@ private fun TopBrowserToolbar(
                 onBackClick = onBackClick,
                 onForwardClick = onForwardClick,
                 onHomeClick = onHomeClick,
+                onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                 onCreateNewTab = onCreateNewTab,
                 onBurnPrivateTabs = onBurnPrivateTabs,
                 onCopyCleanUrl = onCopyCleanUrl,
@@ -773,10 +800,13 @@ private fun TabCountToolbarButton(
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val tabCd = stringResource(R.string.toolbar_cd_tabs, safeCount)
 
     IconButton(
         onClick = onClick,
-        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .semantics { contentDescription = tabCd },
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -804,6 +834,7 @@ private fun OmniboxBar(
     onFocusChanged: (Boolean) -> Unit,
     onTextChanged: (String) -> Unit,
     onSubmit: () -> Unit,
+    onOpenSiteInfoSheet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val snapshot = uiState.tabSnapshot
@@ -950,23 +981,80 @@ private fun OmniboxBar(
             val securityCd = stringResource(securityCdRes)
             val urlWarningCd = stringResource(R.string.omnibox_cd_url_warning)
             val hasExtraUrlWarning = !snapshot.isOnStartPage && shouldShowUrlWarningBanner(snapshot.urlWarnings)
+            val blockedCount = snapshot.shieldStats.blockedCount
+            val showShieldCounter = !snapshot.isOnStartPage && snapshot.isShieldActiveForSite && blockedCount > 0
+
+            val siteInfoButtonCd = if (showShieldCounter) {
+                "$securityCd — ${stringResource(R.string.omnibox_shield_counter_cd, blockedCount)}"
+            } else {
+                "$securityCd — ${stringResource(R.string.omnibox_cd_site_info)}"
+            }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .clickable(role = Role.Button) { onFocusChanged(true) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .defaultMinSize(minHeight = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = securityCd,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (!snapshot.isOnStartPage) {
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
+                            .clickable(role = Role.Button, onClick = onOpenSiteInfoSheet)
+                            .semantics { contentDescription = siteInfoButtonCd }
+                            .padding(start = 12.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            tint = if (snapshot.isShieldActiveForSite) {
+                                iconTint
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+
+                        if (showShieldCounter) {
+                            val counterText = if (blockedCount > 99) "99+" else blockedCount.toString()
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text(
+                                    text = counterText,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.padding(start = 14.dp, end = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = securityCd,
+                            tint = iconTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
 
                 val displayText = if (snapshot.isOnStartPage) {
                     stringResource(R.string.omnibox_hint)
@@ -974,39 +1062,56 @@ private fun OmniboxBar(
                     snapshot.displayHost.ifBlank { snapshot.currentUrl }
                 }
 
-                Text(
-                    text = displayText,
-                    style = if (snapshot.isOnStartPage) {
-                        MaterialTheme.typography.bodyMedium
-                    } else {
-                        MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                    },
-                    color = if (snapshot.isOnStartPage) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-
-                if (isPrivateSession && !snapshot.isOnStartPage) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_incognito),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(
+                            if (snapshot.isOnStartPage) {
+                                RoundedCornerShape(28.dp)
+                            } else {
+                                RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+                            },
+                        )
+                        .clickable(role = Role.Button) { onFocusChanged(true) }
+                        .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = displayText,
+                        style = if (snapshot.isOnStartPage) {
+                            MaterialTheme.typography.bodyMedium
+                        } else {
+                            MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                        },
+                        color = if (snapshot.isOnStartPage) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                }
 
-                if (hasExtraUrlWarning) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_warning),
-                        contentDescription = urlWarningCd,
-                        tint = KestrelThemeDefaults.semanticColors.warning,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (isPrivateSession && !snapshot.isOnStartPage) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_incognito),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
+                    if (hasExtraUrlWarning) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_warning),
+                            contentDescription = urlWarningCd,
+                            tint = KestrelThemeDefaults.semanticColors.warning,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1023,6 +1128,7 @@ private fun OverflowMenuAnchor(
     onBackClick: () -> Unit,
     onForwardClick: () -> Unit,
     onHomeClick: () -> Unit,
+    onOpenSiteInfoSheet: () -> Unit,
     onCreateNewTab: (SessionType) -> Unit,
     onBurnPrivateTabs: () -> Unit,
     onCopyCleanUrl: () -> Unit,
@@ -1143,6 +1249,20 @@ private fun OverflowMenuAnchor(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.menu_site_info)) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_shield),
+                        contentDescription = null,
+                    )
+                },
+                enabled = !snapshot.isOnStartPage,
+                onClick = {
+                    onExpandedChange(false)
+                    onOpenSiteInfoSheet()
+                },
+            )
             DropdownMenuItem(
                 text = { Text(text = stringResource(R.string.menu_copy_clean_url)) },
                 leadingIcon = {

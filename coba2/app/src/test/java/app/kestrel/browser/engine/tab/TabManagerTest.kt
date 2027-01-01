@@ -71,6 +71,8 @@ class TabManagerTest {
             _state.update { it.copy(isOnStartPage = true, currentUrl = "", displayHost = "") }
         }
 
+        override fun setShieldEnabledForCurrentSite(enabled: Boolean) = Unit
+
         override fun proceedPastSslError() = Unit
         override fun cancelSslError() = Unit
         override fun proceedInsecureHttp() = Unit

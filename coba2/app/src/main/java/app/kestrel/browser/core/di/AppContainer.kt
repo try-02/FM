@@ -12,6 +12,7 @@ import app.kestrel.browser.engine.contract.BrowserEngine
 import app.kestrel.browser.engine.tab.TabManager
 import app.kestrel.browser.engine.webview.AndroidWebViewEngine
 import app.kestrel.browser.security.PolicyEngine
+import app.kestrel.browser.security.shield.ShieldEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -20,8 +21,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * Manual Dependency Injection graph tingkat aplikasi (ADR-003).
- * Memegang TabManager tingkat aplikasi sehingga tab NORMAL tetap terjaga melintasi
- * recreate Activity sementara, dengan jaminan zero Activity leak lewat detachFromHost().
  */
 class AppContainer(
     applicationContext: Context,
@@ -33,11 +32,13 @@ class AppContainer(
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
 
     val policyEngine: PolicyEngine = PolicyEngine()
+    val shieldEngine: ShieldEngine = ShieldEngine()
 
     val browserEngine: BrowserEngine = AndroidWebViewEngine(
         applicationContext = appContext,
         dispatchers = dispatchers,
         policyEngine = policyEngine,
+        shieldEngine = shieldEngine,
     )
 
     private val _webNewTabEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)

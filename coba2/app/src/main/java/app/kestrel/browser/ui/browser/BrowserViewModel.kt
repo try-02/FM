@@ -36,11 +36,13 @@ data class BrowserUiState(
     val isOmniboxFocused: Boolean = false,
     val omniboxText: String = "",
     val isOverflowMenuOpen: Boolean = false,
+    val isSiteInfoSheetOpen: Boolean = false,
     val isTabSwitcherOpen: Boolean = false,
     val tabSwitcherSegment: SessionType = SessionType.NORMAL,
     val snackbarEvent: BrowserSnackbarEvent? = null,
     val webViewProviderPackage: String? = null,
     val webViewVersionName: String? = null,
+    val isDocumentStartScriptSupported: Boolean = false,
 ) {
     val activeSessionType: SessionType
         get() = tabManagerSnapshot.activeSessionType
@@ -58,6 +60,7 @@ data class BrowserUiState(
     val canHandleBackInternally: Boolean
         get() = isTabSwitcherOpen ||
             isOverflowMenuOpen ||
+            isSiteInfoSheetOpen ||
             tabSnapshot.pendingExternalApp != null ||
             tabSnapshot.pendingPermission != null ||
             tabSnapshot.blockedNotice != null ||
@@ -96,6 +99,7 @@ class BrowserViewModel(
                 current.copy(
                     webViewProviderPackage = capabilities.providerPackage,
                     webViewVersionName = capabilities.versionName,
+                    isDocumentStartScriptSupported = capabilities.documentStartScript,
                 )
             }
         }
@@ -121,12 +125,15 @@ class BrowserViewModel(
                             tabSnap.isOnStartPage -> ""
                             else -> tabSnap.currentUrl
                         }
+                        val keepSiteInfoOpen =
+                            !tabChanged && !tabSnap.isOnStartPage && current.isSiteInfoSheetOpen
                         current.copy(
                             tabSnapshot = tabSnap,
                             tabManagerSnapshot = mgrSnap,
                             isOmniboxFocused = stillFocused,
                             omniboxText = nextOmniboxText,
                             isOverflowMenuOpen = if (tabChanged) false else current.isOverflowMenuOpen,
+                            isSiteInfoSheetOpen = keepSiteInfoOpen,
                         )
                     }
                 }
@@ -151,6 +158,7 @@ class BrowserViewModel(
                 isOmniboxFocused = focused,
                 omniboxText = updatedText,
                 isOverflowMenuOpen = false,
+                isSiteInfoSheetOpen = if (focused) false else current.isSiteInfoSheetOpen,
             )
         }
     }
@@ -163,7 +171,13 @@ class BrowserViewModel(
 
     fun submitOmnibox() {
         val raw = _uiState.value.omniboxText
-        _uiState.update { it.copy(isOmniboxFocused = false, isOverflowMenuOpen = false) }
+        _uiState.update {
+            it.copy(
+                isOmniboxFocused = false,
+                isOverflowMenuOpen = false,
+                isSiteInfoSheetOpen = false,
+            )
+        }
         activeTabSession.loadInput(raw)
     }
 
@@ -175,6 +189,7 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(
                 isTabSwitcherOpen = false,
+                isSiteInfoSheetOpen = false,
                 isOmniboxFocused = false,
                 isOverflowMenuOpen = false,
                 tabSwitcherSegment = SessionType.NORMAL,
@@ -191,10 +206,30 @@ class BrowserViewModel(
         _uiState.update { it.copy(isOverflowMenuOpen = open) }
     }
 
+    fun openSiteInfoSheet() {
+        _uiState.update { current ->
+            if (current.tabSnapshot.isOnStartPage) return@update current
+            current.copy(
+                isSiteInfoSheetOpen = true,
+                isOverflowMenuOpen = false,
+                isOmniboxFocused = false,
+            )
+        }
+    }
+
+    fun closeSiteInfoSheet() {
+        _uiState.update { it.copy(isSiteInfoSheetOpen = false) }
+    }
+
+    fun setShieldEnabledForCurrentSite(enabled: Boolean) {
+        activeTabSession.setShieldEnabledForCurrentSite(enabled)
+    }
+
     fun openTabSwitcher() {
         _uiState.update { current ->
             current.copy(
                 isTabSwitcherOpen = true,
+                isSiteInfoSheetOpen = false,
                 isOverflowMenuOpen = false,
                 isOmniboxFocused = false,
                 tabSwitcherSegment = current.activeSessionType,
@@ -214,6 +249,7 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(
                 isTabSwitcherOpen = false,
+                isSiteInfoSheetOpen = false,
                 isOverflowMenuOpen = false,
                 isOmniboxFocused = false,
                 tabSwitcherSegment = sessionType,
@@ -230,6 +266,7 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(
                 isTabSwitcherOpen = false,
+                isSiteInfoSheetOpen = false,
                 isOverflowMenuOpen = false,
                 isOmniboxFocused = false,
             )
@@ -245,6 +282,7 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(
                 isTabSwitcherOpen = false,
+                isSiteInfoSheetOpen = false,
                 isOverflowMenuOpen = false,
                 isOmniboxFocused = false,
                 tabSwitcherSegment = SessionType.NORMAL,
@@ -299,7 +337,7 @@ class BrowserViewModel(
 
     /**
      * Prioritas Back sesuai UI_UX_DESIGN.md §6:
-     * 1. Tutup Tab Switcher / Overflow Menu / External App / Permission / Blocked Banner
+     * 1. Tutup Tab Switcher / Overflow Menu / SiteInfoSheet / External App / Permission / Blocked Banner
      * 2. Lepas fokus Omnibox
      * 3. Batalkan SSL/HTTP interstitial atau mundur riwayat WebView
      * 4. Kembali ke Start Page tab aktif
@@ -316,6 +354,10 @@ class BrowserViewModel(
         }
         if (current.isOverflowMenuOpen) {
             _uiState.update { it.copy(isOverflowMenuOpen = false) }
+            return true
+        }
+        if (current.isSiteInfoSheetOpen) {
+            closeSiteInfoSheet()
             return true
         }
         if (snapshot.pendingExternalApp != null) {
@@ -352,8 +394,6 @@ class BrowserViewModel(
         activeTabSession.onResume()
     }
 
-    // TabManager dimiliki oleh AppContainer agar tab NORMAL tetap bertahan melintasi recreate Activity;
-    // tidak pernah memanggil tabManager.destroyAll() di onCleared().
     override fun onCleared() {
         super.onCleared()
     }

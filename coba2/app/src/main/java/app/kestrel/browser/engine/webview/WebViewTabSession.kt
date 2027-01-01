@@ -32,17 +32,19 @@ import app.kestrel.browser.engine.contract.TabLifecycleState
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
 import app.kestrel.browser.engine.contract.WebTabSession
 import app.kestrel.browser.security.PolicyEngine
+import app.kestrel.browser.security.shield.ShieldEngine
+import app.kestrel.browser.security.shield.ShieldHostStats
+import app.kestrel.browser.security.shield.ShieldRuleCategory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Implementasi WebTabSession berbasis Android System WebView:
+ * Implementasi WebTabSession berbasis Android System WebView + Kestrel Shield:
  * - Mengaitkan ProfileStore (melalui ProfileManager) untuk sesi PRIVATE bila didukung.
- * - Mendukung suspensi RAM (ACTIVE -> WARM -> DISCARDED) dengan Bundle in-memory hanya untuk NORMAL,
- *   sedangkan PRIVATE hanya menyimpan metadata URL/host/judul di RAM.
- * - Mendukung routing tautan `target="_blank"` ke tab baru dengan SessionType yang sama.
+ * - Menyimpan statistik ShieldHostStats per tab hanya di RAM (maks. 12 host unik).
+ * - Menyertakan header Sec-GPC: 1 pada loadUrl top-level saat Shield aktif untuk situs terkait.
  */
 class WebViewTabSession(
     applicationContext: Context,
@@ -50,6 +52,7 @@ class WebViewTabSession(
     override val sessionType: SessionType,
     private val policyEngine: PolicyEngine,
     private val profileManager: ProfileManager,
+    private val shieldEngine: ShieldEngine,
     private val safeBrowsingEnabled: Boolean = true,
     private val onOpenNewTabRequested: ((url: String, sessionType: SessionType) -> Unit)? = null,
 ) : WebTabSession {
@@ -74,15 +77,21 @@ class WebViewTabSession(
             lifecycleState = TabLifecycleState.ACTIVE,
             isPrivateProfileIsolated = initialProfileIsolated,
             isOnStartPage = true,
+            isShieldActiveForSite = shieldEngine.isEnabledGlobally,
         ),
     )
     override val state: StateFlow<TabNavigationSnapshot> = _state.asStateFlow()
+
+    private val shieldStatsLock = Any()
+    private var blockedTrackerCount = 0
+    private val blockedHostsSet = LinkedHashSet<String>()
 
     private var webView: WebView? = null
     private var contextWrapper: MutableContextWrapper? = null
     private var hostContainer: ViewGroup? = null
     private var hasRegisteredPrivateWebView = false
 
+    @Volatile
     private var isDestroyed = false
     private var isAttached = false
     private var isResumed = true
@@ -99,6 +108,7 @@ class WebViewTabSession(
             warnings: UrlWarnings,
         ) {
             if (isDestroyed) return
+            val shieldActive = computeShieldActiveForUrl(url)
             _state.update { current ->
                 if (current.pendingSslError != null ||
                     current.pendingHttpWarning != null ||
@@ -113,6 +123,7 @@ class WebViewTabSession(
                         isLoading = true,
                         securityState = securityState,
                         urlWarnings = warnings,
+                        isShieldActiveForSite = shieldActive,
                         isRendererDead = false,
                     )
                 }
@@ -128,6 +139,7 @@ class WebViewTabSession(
             canGoForward: Boolean,
         ) {
             if (isDestroyed) return
+            val shieldActive = computeShieldActiveForUrl(url)
             _state.update { current ->
                 if (current.pendingSslError != null ||
                     current.pendingHttpWarning != null ||
@@ -150,6 +162,7 @@ class WebViewTabSession(
                         canGoForward = canGoForward,
                         securityState = securityState,
                         urlWarnings = warnings,
+                        isShieldActiveForSite = shieldActive,
                     )
                 }
             }
@@ -166,11 +179,13 @@ class WebViewTabSession(
                 if (current.isOnStartPage) {
                     current.copy(canGoBack = canGoBack, canGoForward = false)
                 } else {
+                    val effectiveUrl = url ?: current.currentUrl
                     current.copy(
-                        currentUrl = url ?: current.currentUrl,
+                        currentUrl = effectiveUrl,
                         displayHost = displayHost ?: current.displayHost,
                         canGoBack = canGoBack,
                         canGoForward = canGoForward,
+                        isShieldActiveForSite = computeShieldActiveForUrl(effectiveUrl),
                     )
                 }
             }
@@ -180,6 +195,7 @@ class WebViewTabSession(
             if (isDestroyed) return
             lastTargetUrl = upgradedHttpsUrl
             val parsed = UrlClassifier.parseUrlInfo(upgradedHttpsUrl)
+            val shieldActive = computeShieldActiveForUrl(upgradedHttpsUrl)
             _state.update { current ->
                 current.copy(
                     isOnStartPage = false,
@@ -189,9 +205,10 @@ class WebViewTabSession(
                     progress = 15,
                     securityState = ConnectionSecurityState.SECURE_HTTPS,
                     urlWarnings = parsed?.warnings ?: current.urlWarnings,
+                    isShieldActiveForSite = shieldActive,
                 )
             }
-            webView?.loadUrl(upgradedHttpsUrl)
+            loadUrlWithOptionalHeaders(webView, upgradedHttpsUrl)
         }
 
         override fun onRequireInsecureHttpConfirmation(
@@ -210,6 +227,7 @@ class WebViewTabSession(
                     isLoading = false,
                     progress = 0,
                     securityState = ConnectionSecurityState.INSECURE_HTTP,
+                    isShieldActiveForSite = computeShieldActiveForUrl(httpUrl),
                     pendingHttpWarning = HttpWarningChallenge(
                         httpUrl = httpUrl,
                         host = host,
@@ -239,6 +257,7 @@ class WebViewTabSession(
                     isLoading = false,
                     progress = 0,
                     securityState = ConnectionSecurityState.SSL_ERROR_BLOCKED,
+                    isShieldActiveForSite = computeShieldActiveForUrl(failingHttpsUrl),
                     pendingSslError = SslErrorChallenge(
                         hostPortKey = hostPortKey,
                         host = host,
@@ -371,6 +390,27 @@ class WebViewTabSession(
                 )
             }
         }
+
+        override fun onTrackerBlocked(matchedDomain: String, category: ShieldRuleCategory) {
+            if (isDestroyed) return
+            val updatedStats = synchronized(shieldStatsLock) {
+                blockedTrackerCount += 1
+                if (blockedHostsSet.size < ShieldHostStats.MAX_DISPLAY_HOSTS) {
+                    blockedHostsSet.add(matchedDomain)
+                }
+                ShieldHostStats(
+                    blockedCount = blockedTrackerCount,
+                    blockedHosts = blockedHostsSet.toList(),
+                )
+            }
+            _state.update { current ->
+                if (current.isOnStartPage) current else current.copy(shieldStats = updatedStats)
+            }
+        }
+
+        override fun onResetShieldStats() {
+            resetShieldStatsInternal()
+        }
     }
 
     private val chromeCallbacks = object : KestrelWebChromeClient.Callbacks {
@@ -397,6 +437,7 @@ class WebViewTabSession(
     private val webViewClient = KestrelWebViewClient(
         sessionType = sessionType,
         policyEngine = policyEngine,
+        shieldEngine = shieldEngine,
         callbacks = clientCallbacks,
     )
 
@@ -451,37 +492,7 @@ class WebViewTabSession(
 
     override fun reload() {
         runOnMain {
-            if (isDestroyed) return@runOnMain
-            if (_lifecycleState == TabLifecycleState.DISCARDED) {
-                restoreIfDiscardedInternal()
-                return@runOnMain
-            }
-
-            val current = _state.value
-            if (current.isOnStartPage) return@runOnMain
-            if (current.isRendererDead) {
-                recoverFromRendererCrashInternal()
-                return@runOnMain
-            }
-
-            val target = lastTargetUrl ?: current.currentUrl.takeIf { it.isNotBlank() } ?: return@runOnMain
-
-            if (current.pendingSslError != null || current.pendingHttpWarning != null || current.loadError != null) {
-                loadUrlDirectInternal(target)
-                return@runOnMain
-            }
-
-            chromeClient.denyAndClearAllPendingPermissions()
-            webViewClient.prepareUserNavigation(targetUrl = target, originalHttpUrl = null)
-            _state.update {
-                it.copy(
-                    isLoading = true,
-                    progress = 10,
-                    loadError = null,
-                    blockedNotice = null,
-                )
-            }
-            webView?.reload()
+            reloadInternal()
         }
     }
 
@@ -552,6 +563,26 @@ class WebViewTabSession(
     override fun goToStartPage() {
         runOnMain {
             goToStartPageInternal()
+        }
+    }
+
+    override fun setShieldEnabledForCurrentSite(enabled: Boolean) {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            val current = _state.value
+            if (current.isOnStartPage) return@runOnMain
+            val url = current.currentUrl.takeIf { it.isNotBlank() } ?: lastTargetUrl ?: return@runOnMain
+            val host = UrlClassifier.parseUrlInfo(url)?.host ?: return@runOnMain
+
+            shieldEngine.setSiteAllowlisted(
+                sessionType = sessionType,
+                host = host,
+                allowed = !enabled,
+            )
+            _state.update {
+                it.copy(isShieldActiveForSite = computeShieldActiveForUrl(url))
+            }
+            reloadInternal()
         }
     }
 
@@ -762,11 +793,47 @@ class WebViewTabSession(
             isAttached = false
             isResumed = false
             savedNormalWebViewState = null
+            resetShieldStatsInternal()
             chromeClient.denyAndClearAllPendingPermissions()
             webViewClient.clearPendingStateForStartPage()
             teardownWebViewInstance()
             hostContainer = null
         }
+    }
+
+    private fun reloadInternal() {
+        if (isDestroyed) return
+        if (_lifecycleState == TabLifecycleState.DISCARDED) {
+            restoreIfDiscardedInternal()
+            return
+        }
+
+        val current = _state.value
+        if (current.isOnStartPage) return
+        if (current.isRendererDead) {
+            recoverFromRendererCrashInternal()
+            return
+        }
+
+        val target = lastTargetUrl ?: current.currentUrl.takeIf { it.isNotBlank() } ?: return
+
+        if (current.pendingSslError != null || current.pendingHttpWarning != null || current.loadError != null) {
+            loadUrlDirectInternal(target)
+            return
+        }
+
+        chromeClient.denyAndClearAllPendingPermissions()
+        webViewClient.prepareUserNavigation(targetUrl = target, originalHttpUrl = null)
+        _state.update {
+            it.copy(
+                isLoading = true,
+                progress = 10,
+                loadError = null,
+                blockedNotice = null,
+                isShieldActiveForSite = computeShieldActiveForUrl(target),
+            )
+        }
+        webView?.reload()
     }
 
     private fun restoreIfDiscardedInternal() {
@@ -810,6 +877,7 @@ class WebViewTabSession(
                         canGoForward = wv.canGoForward(),
                         isLoading = true,
                         progress = 15,
+                        isShieldActiveForSite = computeShieldActiveForUrl(restoredUrl),
                     )
                 }
                 return
@@ -875,6 +943,7 @@ class WebViewTabSession(
                         isLoading = true,
                         securityState = previewSecurity,
                         urlWarnings = parsed?.warnings ?: UrlWarnings(),
+                        isShieldActiveForSite = computeShieldActiveForUrl(targetUrl),
                         pendingSslError = null,
                         pendingHttpWarning = null,
                         pendingExternalApp = null,
@@ -887,7 +956,7 @@ class WebViewTabSession(
                 if (isAttached && isResumed) {
                     wv.onResume()
                 }
-                wv.loadUrl(targetUrl)
+                loadUrlWithOptionalHeaders(wv, targetUrl)
             }
             is NavigationPolicyDecision.ConfirmInsecureHttp -> {
                 lastTargetUrl = decision.httpUrl
@@ -900,6 +969,7 @@ class WebViewTabSession(
                         isLoading = false,
                         progress = 0,
                         securityState = ConnectionSecurityState.INSECURE_HTTP,
+                        isShieldActiveForSite = computeShieldActiveForUrl(decision.httpUrl),
                         pendingHttpWarning = HttpWarningChallenge(
                             httpUrl = decision.httpUrl,
                             host = decision.host,
@@ -949,6 +1019,7 @@ class WebViewTabSession(
         if (isDestroyed) return
         chromeClient.denyAndClearAllPendingPermissions()
         webViewClient.clearPendingStateForStartPage()
+        resetShieldStatsInternal()
         pendingSslFailingUrl = null
         lastTargetUrl = null
         savedNormalWebViewState = null
@@ -966,6 +1037,7 @@ class WebViewTabSession(
                 canGoBack = webView?.canGoBack() ?: false,
                 canGoForward = false,
                 securityState = ConnectionSecurityState.NEUTRAL_START_PAGE,
+                isShieldActiveForSite = shieldEngine.isEnabledGlobally,
             )
         }
     }
@@ -1016,6 +1088,7 @@ class WebViewTabSession(
             sessionType = sessionType,
             profileManager = profileManager,
             safeBrowsingEnabled = safeBrowsingEnabled,
+            injectGpcScript = true,
         )
         if (created.isProfileIsolated && sessionType == SessionType.PRIVATE) {
             hasRegisteredPrivateWebView = true
@@ -1075,6 +1148,34 @@ class WebViewTabSession(
                 profileManager.onPrivateWebViewDestroyed()
             }
         }
+    }
+
+    private fun loadUrlWithOptionalHeaders(wv: WebView?, targetUrl: String) {
+        val target = wv ?: return
+        val headers = webViewClient.buildHeadersForMainFrameLoad(targetUrl)
+        if (headers.isNotEmpty()) {
+            target.loadUrl(targetUrl, headers)
+        } else {
+            target.loadUrl(targetUrl)
+        }
+    }
+
+    private fun computeShieldActiveForUrl(url: String?): Boolean {
+        if (!shieldEngine.isEnabledGlobally) return false
+        if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) {
+            return true
+        }
+        val host = UrlClassifier.parseUrlInfo(url)?.host ?: return true
+        return !shieldEngine.isSiteAllowlisted(sessionType, host)
+    }
+
+    private fun resetShieldStatsInternal() {
+        val emptyStats = synchronized(shieldStatsLock) {
+            blockedTrackerCount = 0
+            blockedHostsSet.clear()
+            ShieldHostStats()
+        }
+        _state.update { it.copy(shieldStats = emptyStats) }
     }
 
     private fun isMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()

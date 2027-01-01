@@ -12,6 +12,7 @@ import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.core.model.UrlWarnings
 import app.kestrel.browser.core.model.WebCapabilitySnapshot
 import app.kestrel.browser.core.model.WebPermissionKind
+import app.kestrel.browser.security.shield.ShieldHostStats
 import kotlinx.coroutines.flow.StateFlow
 
 enum class TabLifecycleState {
@@ -78,6 +79,8 @@ data class TabNavigationSnapshot(
     val canGoForward: Boolean = false,
     val securityState: ConnectionSecurityState = ConnectionSecurityState.NEUTRAL_START_PAGE,
     val urlWarnings: UrlWarnings = UrlWarnings(),
+    val isShieldActiveForSite: Boolean = true,
+    val shieldStats: ShieldHostStats = ShieldHostStats(),
     val pendingSslError: SslErrorChallenge? = null,
     val pendingHttpWarning: HttpWarningChallenge? = null,
     val pendingExternalApp: ExternalAppPrompt? = null,
@@ -100,6 +103,7 @@ interface WebTabSession {
     fun goBack(): Boolean
     fun goForward(): Boolean
     fun goToStartPage()
+    fun setShieldEnabledForCurrentSite(enabled: Boolean)
 
     fun proceedPastSslError()
     fun cancelSslError()
