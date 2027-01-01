@@ -49,31 +49,50 @@ jobs:
           NO_COLOR: "1"
         run: |
           chmod +x ./gradlew
-          status=0
           ./gradlew assembleRelease -PcomposeReports=true \
-            --continue --no-daemon --stacktrace --console=plain || status=$?
-          # Gagalkan job jika Gradle gagal, agar tidak lanjut ke upload APK kosong
-          exit $status
+            --no-daemon --stacktrace --console=plain
+
+      # Selalu jalan supaya kita bisa lihat apa yang benar-benar dihasilkan build
+      - name: Diagnostik output build
+        if: always()
+        run: |
+          echo "=== app/build/outputs ==="
+          find app/build/outputs -type f 2>/dev/null | head -200 || true
+          echo "=== app/build/outputs/apk ==="
+          ls -laR app/build/outputs/apk 2>/dev/null || true
 
       - name: Beri nama APK
-        if: ${{ !cancelled() }}
+        if: success()          # hanya jalan kalau build sukses
         run: |
+          set -euo pipefail
+          found=0
           for type in debug release; do
-            src="app/build/outputs/apk/$type/app-$type.apk"
-            if [ -f "$src" ]; then
-              cp "$src" "$RUNNER_TEMP/kestrel-$type-$GITHUB_RUN_NUMBER.apk"
+            dir="app/build/outputs/apk/$type"
+            [ -d "$dir" ] || { echo "Skip $type: $dir tidak ada"; continue; }
+            mapfile -t apks < <(find "$dir" -type f -name '*.apk' 2>/dev/null || true)
+            if [ "${#apks[@]}" -eq 0 ]; then
+              echo "Skip $type: tidak ada *.apk di $dir"
+              continue
             fi
+            for src in "${apks[@]}"; do
+              dest="$RUNNER_TEMP/kestrel-$type-$GITHUB_RUN_NUMBER.apk"
+              cp "$src" "$dest"
+              echo "→ $src => $dest"
+              found=$((found+1))
+            done
           done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::Tidak ada APK yang dihasilkan. Cek log langkah 'Test, lint, dan build' di atas."
+            exit 1
+          fi
 
       - name: Upload APK release
-        if: ${{ !cancelled() }}
+        if: success()
         uses: actions/upload-artifact@v7
         with:
-          # PERBAIKAN: samakan dengan nama file hasil langkah "Beri nama APK"
           path: ${{ runner.temp }}/kestrel-release-${{ github.run_number }}.apk
-          # archive: false  <-- dihapus, tidak valid di upload-artifact v4+
+          if-no-files-found: error
           retention-days: 7
-          if-no-files-found: warn
 
       - name: Rapikan nama laporan Compose
         if: ${{ !cancelled() }}
