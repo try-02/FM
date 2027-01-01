@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Konfigurasi Keamanan Jaringan Kestrel Browser (tanpa android:usesCleartextTraffic di Manifest):
+    - cleartextTrafficPermitted="true" hanya untuk mendukung navigasi web HTTP pengguna melalui
+      WebView yang di Fase 1 dijaga ketat oleh gerbang HTTPS-First + interstitial konfirmasi eksplisit.
+    - Seluruh request jaringan internal milik aplikasi (non-WebView) wajib memvalidasi HTTPS-only
+      secara programatik.
+    - Hanya mempercayai Certificate Authority (CA) sistem bawaan OS (bukan sertifikat user-installed).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

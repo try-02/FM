@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Siluet sayap Kestrel minimalis dalam zona aman 66dp (koordinat 21..87) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,68 L54,28 L78,42 L58,46 L68,62 L49,54 L40,74 Z" />
+    <path
+        android:fillColor="#B2E5E6"
+        android:pathData="M49,54 L68,62 L54,78 Z" />
+</vector>

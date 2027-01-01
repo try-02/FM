@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kestrel Browser</string>
+
+    <!-- Layar Fondasi Fase 0 -->
+    <string name="foundation_badge_phase0">Fondasi Fase 0</string>
+    <string name="foundation_title">Fondasi Kestrel Siap</string>
+    <string name="foundation_subtitle">Arsitektur ringan, edge-to-edge adaptif, dan nol telemetri latar belakang.</string>
+
+    <string name="foundation_theme_section">Pratinjau Tema &amp; Permukaan</string>
+    <string name="foundation_theme_light">Terang</string>
+    <string name="foundation_theme_dark">Gelap</string>
+    <string name="foundation_theme_amoled">AMOLED</string>
+    <string name="foundation_theme_private">Privat</string>
+
+    <string name="foundation_dynamic_color_label">Dynamic Color (Android 12+)</string>
+    <string name="foundation_dynamic_color_desc">Menyesuaikan palet dengan sistem saat di luar mode Privat dan AMOLED.</string>
+    <string name="foundation_dynamic_color_unavailable">Dynamic Color tersedia mulai Android 12 (API 31).</string>
+
+    <string name="foundation_status_section">Verifikasi Fondasi Keamanan &amp; Layout</string>
+    <string name="foundation_status_layout_compact">Kelas Lebar: Ringkas (&lt; 600dp)</string>
+    <string name="foundation_status_layout_medium">Kelas Lebar: Sedang (600–839dp)</string>
+    <string name="foundation_status_layout_expanded">Kelas Lebar: Lebar (≥ 840dp)</string>
+    <string name="foundation_status_build_debug">Build: Debug (KestrelLog aktif &amp; teredaksi)</string>
+    <string name="foundation_status_build_release">Build: Release (Logging dinonaktifkan)</string>
+    <string name="foundation_status_backup">Auto Backup &amp; Transfer Data: Dinonaktifkan</string>
+    <string name="foundation_status_permissions">Izin Aplikasi: INTERNET saja (Least Privilege)</string>
+    <string name="foundation_status_engine_pending">Engine WebView: Disiapkan untuk Fase 1</string>
+
+    <string name="foundation_security_palette_title">Palet Semantik Keamanan</string>
+    <string name="foundation_security_safe">Aman (HTTPS Valid)</string>
+    <string name="foundation_security_warning">Peringatan (HTTP / Terbatas)</string>
+    <string name="foundation_security_danger">Bahaya (Sertifikat / Diblokir)</string>
+    <string name="foundation_private_notice">Mode Privat menggunakan permukaan Indigo khas agar sesi privat langsung terbedakan secara visual.</string>
+</resources>
