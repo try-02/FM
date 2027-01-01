@@ -17,7 +17,7 @@ object KestrelLog {
     private const val TRUNCATED_SUFFIX = "...[TRUNCATED]"
     private const val REDACTED = "[REDACTED]"
 
-    private val DATA_URI_REGEX = Regex("""(?i)\bdata:[^\s,;]+,[^\s]*""")
+    private val DATA_URI_REGEX = Regex("""(?i)\bdata:[^\s,"'<>]*,[^\s"'<>]*""")
     private val BLOB_URI_REGEX = Regex("""(?i)\bblob:[^\s"'<>]+""")
     private val URL_REGEX = Regex("""(?i)\b([a-z][a-z0-9+.-]{1,15})://([^\s"'<>]+)""")
     private val HEADER_SECRET_REGEX = Regex(

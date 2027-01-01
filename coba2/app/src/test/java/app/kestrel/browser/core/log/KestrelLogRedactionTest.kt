@@ -82,6 +82,15 @@ class KestrelLogRedactionTest {
         val redactedData = KestrelLog.redactForLog(dataUri)
         assertEquals("Blocked data:[REDACTED]", redactedData)
 
+        val multiParamDataUri = "data:text/plain;charset=utf-8;base64,SGVsbG8="
+        assertEquals("data:[REDACTED]", KestrelLog.redactForLog(multiParamDataUri))
+
+        val emptyMimeDataUri = "data:,Hello%20World"
+        assertEquals("data:[REDACTED]", KestrelLog.redactForLog(emptyMimeDataUri))
+
+        val plainDataProse = "data: waiting for network"
+        assertEquals(plainDataProse, KestrelLog.redactForLog(plainDataProse))
+
         val blobUri = "Blocked blob:https://example.com/550e8400-e29b-41d4-a716-446655440000"
         val redactedBlob = KestrelLog.redactForLog(blobUri)
         assertEquals("Blocked blob:[REDACTED]", redactedBlob)
