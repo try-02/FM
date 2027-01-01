@@ -78,7 +78,7 @@ class ShieldEngineTest {
             "||com^",
             "||*.wildcard.com^",
             "||example.com/ads/banner.js",
-            "||example.com^$third-party",
+            "||example.com^\$third-party",
             "/regex-rule.*",
             "10.0.0.1",
         )
