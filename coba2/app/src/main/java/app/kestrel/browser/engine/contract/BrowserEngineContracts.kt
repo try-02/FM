@@ -30,6 +30,29 @@ enum class ReaderModeError {
     JS_DISABLED,
 }
 
+/** Kegagalan ringan permintaan unduhan yang wajib dilaporkan jujur lewat Snackbar. */
+enum class DownloadNotice {
+    UNSUPPORTED_LINK,
+}
+
+/**
+ * Permintaan unduhan yang sudah disanitasi. Pure Kotlin (aman untuk unit test JVM):
+ * tidak memuat WebView, CookieManager, Uri, maupun nilai cookie.
+ * [isInsecureHttp] = true berarti HTTP belum diizinkan sesi ini dan butuh konfirmasi eksplisit.
+ */
+data class DownloadRequest(
+    val url: String,
+    val fileName: String,
+    val mimeType: String,
+    val contentLength: Long,
+    val userAgent: String?,
+    val sessionType: SessionType,
+    val isPrivateProfileIsolated: Boolean,
+    val sourceHost: String,
+    val isPotentiallyDangerous: Boolean,
+    val isInsecureHttp: Boolean,
+)
+
 data class ClearBrowsingDataOptions(
     val clearHistory: Boolean = false,
     val clearNormalCookiesAndSiteData: Boolean = false,
@@ -111,6 +134,8 @@ data class TabNavigationSnapshot(
     val readerArticle: ReaderArticle? = null,
     val isReaderModeLoading: Boolean = false,
     val readerModeError: ReaderModeError? = null,
+    val pendingDownload: DownloadRequest? = null,
+    val downloadNotice: DownloadNotice? = null,
 )
 
 interface WebTabSession {
@@ -168,6 +193,10 @@ interface WebTabSession {
 
     fun consumeReaderModeError()
 
+    fun consumePendingDownload()
+
+    fun consumeDownloadNotice()
+
     fun attachToHost(container: ViewGroup)
     fun detachFromHost()
     fun onPause()
@@ -190,4 +219,14 @@ interface BrowserEngine {
     ): WebTabSession
     fun clearSessionData(sessionType: SessionType)
     fun clearNormalCookiesAndSiteData()
+
+    /**
+     * Mengambil header Cookie untuk unduhan dari profil sesi yang benar.
+     * Mengembalikan String (bukan CookieManager) agar kontrak tetap bebas tipe WebView.
+     */
+    fun resolveCookieHeader(
+        sessionType: SessionType,
+        isProfileIsolated: Boolean,
+        url: String,
+    ): String?
 }

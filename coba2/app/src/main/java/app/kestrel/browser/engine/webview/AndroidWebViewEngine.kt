@@ -15,6 +15,7 @@ import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.core.model.UserPreferences
 import app.kestrel.browser.core.model.WebCapabilitySnapshot
+import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.engine.contract.BrowserEngine
 import app.kestrel.browser.engine.contract.WebTabSession
 import app.kestrel.browser.security.PolicyEngine
@@ -168,6 +169,22 @@ class AndroidWebViewEngine(
             }
         } catch (t: Throwable) {
             KestrelLog.w(TAG, t) { "Failed clearing normal WebViewDatabase form data" }
+        }
+    }
+
+    override fun resolveCookieHeader(
+        sessionType: SessionType,
+        isProfileIsolated: Boolean,
+        url: String,
+    ): String? {
+        val safeUrl = UrlSanitizer.sanitizeIncomingExternalUrl(url) ?: return null
+        return try {
+            profileManager
+                .getCookieManagerForSession(sessionType, isProfileIsolated)
+                ?.getCookie(safeUrl)
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed reading session cookies for download" }
+            null
         }
     }
 

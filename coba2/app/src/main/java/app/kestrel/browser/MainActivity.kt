@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -12,12 +13,14 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.kestrel.browser.core.download.DownloadSanitizer
 import app.kestrel.browser.core.model.AppThemePreference
 import app.kestrel.browser.security.IntentSanitizer
 import app.kestrel.browser.ui.browser.BrowserScreen
@@ -26,8 +29,17 @@ import app.kestrel.browser.ui.theme.KestrelTheme
 import app.kestrel.browser.ui.theme.KestrelThemeMode
 
 class MainActivity : ComponentActivity() {
-
     private lateinit var browserViewModel: BrowserViewModel
+
+    // MIME spesifik per unduhan (wildcard "*/*" tidak direkomendasikan untuk CreateDocument).
+    private var pendingSafMimeType: String = DownloadSanitizer.FALLBACK_MIME_TYPE
+    private val createDocumentLauncher = registerForActivityResult(
+        KestrelCreateDocumentContract { pendingSafMimeType },
+    ) { uri ->
+        if (::browserViewModel.isInitialized) {
+            browserViewModel.onSafDocumentCreated(uri)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +63,12 @@ class MainActivity : ComponentActivity() {
                 browserViewModel.activeTabSession
             }
             val isPrivateModeActive = uiState.isPrivateModeActive
+            LaunchedEffect(Unit) {
+                browserViewModel.safDocumentRequests.collect { request ->
+                    pendingSafMimeType = request.mimeType
+                    createDocumentLauncher.launch(request.fileName)
+                }
+            }
 
             LaunchedEffect(isPrivateModeActive) {
                 if (isPrivateModeActive) {
@@ -108,6 +126,10 @@ class MainActivity : ComponentActivity() {
                     onOpenClearDataDialog = browserViewModel::openClearDataDialog,
                     onCloseClearDataDialog = browserViewModel::closeClearDataDialog,
                     onConfirmClearBrowsingData = browserViewModel::confirmClearBrowsingData,
+                    onConfirmDownload = browserViewModel::confirmPendingDownload,
+                    onDismissDownload = browserViewModel::dismissPendingDownload,
+                    onCancelDownload = browserViewModel::cancelActiveDownload,
+                    onClearCompletedDownloads = browserViewModel::clearCompletedDownloads,
                     onSelectTheme = browserViewModel::setThemePreference,
                     onToggleDynamicColor = browserViewModel::setDynamicColorEnabled,
                     onSelectToolbarPosition = browserViewModel::setToolbarPosition,
@@ -186,6 +208,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchExternalIntent(externalIntent: Intent) {
+// (tidak ada perubahan isi method; patch ini hanya penanda posisi — lihat PATCH H)
         try {
             startActivity(externalIntent)
             browserViewModel.activeTabSession.dismissExternalAppPrompt()
@@ -194,5 +217,20 @@ class MainActivity : ComponentActivity() {
         } catch (_: SecurityException) {
             browserViewModel.notifyExternalAppLaunchFailed()
         }
+    }
+}
+
+/**
+ * CreateDocument dengan MIME spesifik per unduhan. Constructor tanpa argumen deprecated dan
+ * wildcard "*/*" merusak penanganan ekstensi otomatis, sehingga MIME di-set lewat createIntent
+ * (open + @CallSuper) dengan tetap memanggil super lebih dulu.
+ */
+private class KestrelCreateDocumentContract(
+    private val mimeTypeProvider: () -> String,
+) : ActivityResultContracts.CreateDocument(DownloadSanitizer.FALLBACK_MIME_TYPE) {
+    override fun createIntent(context: Context, input: String): Intent {
+        val intent = super.createIntent(context, input)
+        intent.type = mimeTypeProvider()
+        return intent
     }
 }

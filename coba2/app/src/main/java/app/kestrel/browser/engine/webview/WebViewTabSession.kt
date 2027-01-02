@@ -7,9 +7,11 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.DownloadListener
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import app.kestrel.browser.core.download.DownloadSanitizer
 import app.kestrel.browser.core.log.KestrelLog
 import app.kestrel.browser.core.model.BlockedSchemeReason
 import app.kestrel.browser.core.model.ConnectionSecurityState
@@ -28,6 +30,8 @@ import app.kestrel.browser.core.reader.ReaderModeParser
 import app.kestrel.browser.core.url.UrlClassifier
 import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.engine.contract.BlockedNotice
+import app.kestrel.browser.engine.contract.DownloadNotice
+import app.kestrel.browser.engine.contract.DownloadRequest
 import app.kestrel.browser.engine.contract.EngineErrorState
 import app.kestrel.browser.engine.contract.ExternalAppPrompt
 import app.kestrel.browser.engine.contract.HttpWarningChallenge
@@ -122,6 +126,16 @@ class WebViewTabSession(
     private var savedNormalWebViewState: Bundle? = null
     private var isPageCommittedInCurrentLoad = false
     private var lastRecordedHistoryUrl: String? = null
+
+    private val downloadListener = DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+        handleDownloadStart(
+            rawUrl = url,
+            userAgent = userAgent,
+            contentDisposition = contentDisposition,
+            mimeType = mimetype,
+            contentLength = contentLength,
+        )
+    }
 
     private val findResultListener = object : WebView.FindListener {
         override fun onFindResultReceived(
@@ -1011,6 +1025,21 @@ class WebViewTabSession(
         }
     }
 
+    override fun consumePendingDownload() {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            clearPendingDownloadInternal()
+        }
+    }
+
+    override fun consumeDownloadNotice() {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            if (_state.value.downloadNotice == null) return@runOnMain
+            _state.update { it.copy(downloadNotice = null) }
+        }
+    }
+
     override fun attachToHost(container: ViewGroup) {
         runOnMain {
             if (isDestroyed) return@runOnMain
@@ -1366,6 +1395,7 @@ class WebViewTabSession(
         closeFindInPageInternal()
         exitFullscreenInternal()
         clearReaderModeInternal()
+        clearPendingDownloadInternal()
         resetShieldStatsInternal()
         isPageCommittedInCurrentLoad = false
         lastRecordedHistoryUrl = null
@@ -1450,6 +1480,7 @@ class WebViewTabSession(
         wv.webViewClient = webViewClient
         wv.webChromeClient = chromeClient
         wv.setFindListener(findResultListener)
+        wv.setDownloadListener(downloadListener)
         if (isDesktopModeEnabled) {
             // Terapkan ulang Desktop Mode setelah restore DISCARDED -> WARM/ACTIVE.
             WebViewFactory.applyDesktopMode(wv, created.identity, true)
@@ -1480,6 +1511,7 @@ class WebViewTabSession(
         exitFullscreenInternal()
         closeFindInPageInternal()
         clearReaderModeInternal()
+        clearPendingDownloadInternal()
         val wv = webView
         if (wv == null) {
             if (hasRegisteredPrivateWebView) {
@@ -1495,6 +1527,7 @@ class WebViewTabSession(
             wv.onPause()
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.setFindListener(null)
+            wv.setDownloadListener(null)
             wv.webChromeClient = null
             wv.webViewClient = WebViewClient()
             if (sessionType == SessionType.PRIVATE) {
@@ -1521,6 +1554,7 @@ class WebViewTabSession(
         exitFullscreenInternal()
         closeFindInPageInternal()
         clearReaderModeInternal()
+        clearPendingDownloadInternal()
         chromeClient.denyAndClearAllPendingPermissions()
         fullscreenView = view
         fullscreenCallback = callback
@@ -1581,6 +1615,48 @@ class WebViewTabSession(
             KestrelLog.w(TAG, t) { "Failed clearing find-in-page matches" }
         }
         _state.update { it.copy(findInPageState = null) }
+    }
+
+    private fun handleDownloadStart(
+        rawUrl: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?,
+        contentLength: Long,
+    ) {
+        if (isDestroyed) return
+        val cleanUrl = DownloadSanitizer.sanitizeDownloadUrl(rawUrl)
+        val info = cleanUrl?.let { UrlClassifier.parseUrlInfo(it) }
+        if (cleanUrl == null || info == null) {
+            _state.update { it.copy(downloadNotice = DownloadNotice.UNSUPPORTED_LINK) }
+            return
+        }
+        // Sebagian situs memicu onDownloadStart ganda untuk URL identik; abaikan duplikatnya.
+        if (_state.value.pendingDownload?.url == cleanUrl) return
+        val fileName = DownloadSanitizer.sanitizeFileName(contentDisposition, cleanUrl)
+        val safeMime = DownloadSanitizer.sanitizeMimeType(mimeType)
+        val insecureHttp = info.scheme == "http" &&
+            !policyEngine.isHttpAllowedForSession(sessionType, UrlSanitizer.toHostPortKey(info))
+        val effectiveUserAgent = userAgent?.takeIf { it.isNotBlank() }
+            ?: webView?.settings?.userAgentString
+        val request = DownloadRequest(
+            url = cleanUrl,
+            fileName = fileName,
+            mimeType = safeMime,
+            contentLength = contentLength,
+            userAgent = effectiveUserAgent,
+            sessionType = sessionType,
+            isPrivateProfileIsolated = currentIsProfileIsolated,
+            sourceHost = info.displayHost,
+            isPotentiallyDangerous = DownloadSanitizer.isPotentiallyDangerousExtension(fileName, safeMime),
+            isInsecureHttp = insecureHttp,
+        )
+        _state.update { it.copy(pendingDownload = request, downloadNotice = null) }
+    }
+
+    private fun clearPendingDownloadInternal() {
+        if (_state.value.pendingDownload == null) return
+        _state.update { it.copy(pendingDownload = null) }
     }
 
     private fun isReaderModeAllowed(snapshot: TabNavigationSnapshot): Boolean {

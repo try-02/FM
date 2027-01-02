@@ -49,6 +49,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -106,6 +107,8 @@ import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.core.model.ToolbarPosition
 import app.kestrel.browser.core.model.UrlWarnings
+import app.kestrel.browser.data.download.ActiveDownloadItem
+import app.kestrel.browser.data.download.DownloadStatus
 import app.kestrel.browser.engine.contract.BlockedNotice
 import app.kestrel.browser.engine.contract.ClearBrowsingDataOptions
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
@@ -113,6 +116,8 @@ import app.kestrel.browser.engine.contract.WebTabSession
 import app.kestrel.browser.ui.library.LibrarySegment
 import app.kestrel.browser.ui.library.LibrarySheet
 import app.kestrel.browser.ui.overlays.ClearBrowsingDataDialog
+import app.kestrel.browser.ui.overlays.DownloadConfirmDialog
+import app.kestrel.browser.ui.overlays.formatDownloadSize
 import app.kestrel.browser.ui.overlays.EngineErrorInterstitial
 import app.kestrel.browser.ui.overlays.ExternalAppConfirmDialog
 import app.kestrel.browser.ui.overlays.InsecureHttpInterstitial
@@ -172,6 +177,10 @@ fun BrowserScreen(
     onOpenClearDataDialog: () -> Unit,
     onCloseClearDataDialog: () -> Unit,
     onConfirmClearBrowsingData: (ClearBrowsingDataOptions) -> Unit,
+    onConfirmDownload: () -> Unit,
+    onDismissDownload: () -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onClearCompletedDownloads: () -> Unit,
     onSelectTheme: (AppThemePreference) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectToolbarPosition: (ToolbarPosition) -> Unit,
@@ -324,6 +333,16 @@ fun BrowserScreen(
                             onFocusOmnibox = { onOmniboxFocusChanged(true) },
                             onDismissBlockedNotice = { tabSession.dismissBlockedNotice() },
                         )
+                        if (uiState.downloads.isNotEmpty()) {
+                            DownloadProgressPanel(
+                                downloads = uiState.downloads,
+                                onCancelDownload = onCancelDownload,
+                                onClearCompleted = onClearCompletedDownloads,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
                         if (snapshot.isReaderModeLoading) {
                             ReaderModeLoadingIndicator(
                                 modifier = Modifier
@@ -464,6 +483,13 @@ fun BrowserScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
+    }
+    snapshot.pendingDownload?.let { request ->
+        DownloadConfirmDialog(
+            request = request,
+            onConfirm = onConfirmDownload,
+            onDismiss = onDismissDownload,
+        )
     }
     if (uiState.isClearDataDialogOpen) {
         ClearBrowsingDataDialog(
@@ -1686,6 +1712,7 @@ private fun OverflowMenuAnchor(
     // Tetap dapat diklik saat JavaScript mati agar pengguna menerima pesan jujur,
     // bukan tombol mati tanpa penjelasan.
     val canUseReaderMode = canUseFindInPage
+    val canToggleDesktopMode = !snapshot.isOnStartPage
     Box {
         IconButton(
             onClick = { onExpandedChange(true) },
@@ -1803,10 +1830,11 @@ private fun OverflowMenuAnchor(
                                 R.string.menu_desktop_mode_off
                             },
                         ),
-                        color = if (snapshot.isDesktopMode) {
+                        color = if (canToggleDesktopMode && snapshot.isDesktopMode) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurface
+                            // Unspecified -> ikut LocalContentColor DropdownMenuItem (abu-abu saat disabled).
+                            Color.Unspecified
                         },
                     )
                 },
@@ -1814,10 +1842,10 @@ private fun OverflowMenuAnchor(
                     Icon(
                         painter = painterResource(R.drawable.ic_desktop),
                         contentDescription = null,
-                        tint = if (snapshot.isDesktopMode) {
+                        tint = if (canToggleDesktopMode && snapshot.isDesktopMode) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            LocalContentColor.current
                         },
                     )
                 },
@@ -1851,10 +1879,10 @@ private fun OverflowMenuAnchor(
                                 R.string.menu_reader_mode
                             },
                         ),
-                        color = if (snapshot.readerArticle != null) {
+                        color = if (canUseReaderMode && snapshot.readerArticle != null) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurface
+                            Color.Unspecified
                         },
                     )
                 },
@@ -1862,10 +1890,10 @@ private fun OverflowMenuAnchor(
                     Icon(
                         painter = painterResource(R.drawable.ic_article),
                         contentDescription = null,
-                        tint = if (snapshot.readerArticle != null) {
+                        tint = if (canUseReaderMode && snapshot.readerArticle != null) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            LocalContentColor.current
                         },
                     )
                 },
@@ -2088,6 +2116,128 @@ private fun UrlWarningBanner(warnings: UrlWarnings) {
                 text = warningText,
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
+    }
+}
+
+@Composable
+private fun DownloadProgressPanel(
+    downloads: List<ActiveDownloadItem>,
+    onCancelDownload: (String) -> Unit,
+    onClearCompleted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val visible = downloads.takeLast(3).asReversed()
+    val hasCompleted = downloads.any { it.status != DownloadStatus.RUNNING }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 3.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_download),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.download_panel_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                if (hasCompleted) {
+                    TextButton(
+                        onClick = onClearCompleted,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(text = stringResource(R.string.download_clear_completed))
+                    }
+                }
+            }
+            visible.forEach { item ->
+                DownloadProgressRow(item = item, onCancelDownload = onCancelDownload)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadProgressRow(
+    item: ActiveDownloadItem,
+    onCancelDownload: (String) -> Unit,
+) {
+    val statusText = stringResource(
+        when (item.status) {
+            DownloadStatus.RUNNING -> R.string.download_status_running
+            DownloadStatus.SUCCESS -> R.string.download_status_success
+            DownloadStatus.FAILED -> R.string.download_status_failed
+            DownloadStatus.CANCELLED -> R.string.download_status_cancelled
+        },
+    )
+    val unknownSize = stringResource(R.string.download_size_unknown)
+    val totalLabel = formatDownloadSize(item.totalBytes).ifEmpty { unknownSize }
+    val receivedLabel = formatDownloadSize(item.receivedBytes).ifEmpty { "0 B" }
+    val isRunning = item.status == DownloadStatus.RUNNING
+    val hasTotal = item.totalBytes > 0L
+    val detail = when {
+        isRunning && hasTotal -> {
+            val percent = ((item.receivedBytes * 100L) / item.totalBytes).toInt().coerceIn(0, 100)
+            stringResource(R.string.download_progress_percent_format, percent, receivedLabel, totalLabel)
+        }
+        isRunning -> stringResource(R.string.download_progress_unknown_format, receivedLabel)
+        else -> statusText
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.fileName,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isRunning && hasTotal) {
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = {
+                        (item.receivedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+            }
+        }
+        if (isRunning) {
+            IconButton(
+                onClick = { onCancelDownload(item.id) },
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.download_cd_cancel, item.fileName),
+                )
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package app.kestrel.browser.ui.browser
 
+import android.net.Uri
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -15,7 +17,12 @@ import app.kestrel.browser.core.model.UserPreferences
 import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.data.db.BookmarkEntity
 import app.kestrel.browser.data.db.HistoryEntity
+import app.kestrel.browser.data.download.ActiveDownloadItem
+import app.kestrel.browser.data.download.DownloadFailureReason
+import app.kestrel.browser.data.download.DownloadStatus
 import app.kestrel.browser.engine.contract.ClearBrowsingDataOptions
+import app.kestrel.browser.engine.contract.DownloadNotice
+import app.kestrel.browser.engine.contract.DownloadRequest
 import app.kestrel.browser.engine.contract.ReaderModeError
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
 import app.kestrel.browser.engine.contract.WebTabSession
@@ -23,7 +30,10 @@ import app.kestrel.browser.engine.tab.TabManager
 import app.kestrel.browser.engine.tab.TabManagerSnapshot
 import app.kestrel.browser.ui.library.LibrarySegment
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -56,6 +66,7 @@ data class BrowserUiState(
     val librarySegment: LibrarySegment = LibrarySegment.BOOKMARKS,
     val isSettingsScreenOpen: Boolean = false,
     val isClearDataDialogOpen: Boolean = false,
+    val downloads: List<ActiveDownloadItem> = emptyList(),
     val snackbarEvent: BrowserSnackbarEvent? = null,
     val webViewProviderPackage: String? = null,
     val webViewVersionName: String? = null,
@@ -76,6 +87,7 @@ data class BrowserUiState(
 
     val canHandleBackInternally: Boolean
         get() = isClearDataDialogOpen ||
+            tabSnapshot.pendingDownload != null ||
             isSettingsScreenOpen ||
             isLibrarySheetOpen ||
             isTabSwitcherOpen ||
@@ -113,6 +125,11 @@ class BrowserViewModel(
         ),
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
+
+    // RAM-only: permintaan yang sedang menunggu hasil ACTION_CREATE_DOCUMENT (API 26–28).
+    private var awaitingSafDownload: DownloadRequest? = null
+    private val _safDocumentRequests = MutableSharedFlow<DownloadRequest>(extraBufferCapacity = 1)
+    val safDocumentRequests: SharedFlow<DownloadRequest> = _safDocumentRequests.asSharedFlow()
 
     init {
         appContainer.browserEngine.warmupAsync()
@@ -191,6 +208,50 @@ class BrowserViewModel(
             appContainer.webNewTabEvents.collect {
                 emitSnackbar(R.string.snackbar_new_tab_opened)
             }
+        }
+        viewModelScope.launch {
+            appContainer.downloadManager.items.collect { downloads ->
+                _uiState.update { it.copy(downloads = downloads) }
+            }
+        }
+        viewModelScope.launch {
+            appContainer.downloadManager.terminalEvents.collect { event ->
+                val messageResId = when (event.status) {
+                    DownloadStatus.SUCCESS -> R.string.snackbar_download_success
+                    DownloadStatus.CANCELLED -> R.string.snackbar_download_cancelled
+                    DownloadStatus.FAILED -> when (event.failureReason) {
+                        DownloadFailureReason.UNSUPPORTED_LINK ->
+                            R.string.snackbar_download_unsupported_link
+                        DownloadFailureReason.INSECURE_HTTP ->
+                            R.string.snackbar_download_failed_http
+                        DownloadFailureReason.REDIRECT_BLOCKED ->
+                            R.string.snackbar_download_failed_redirect
+                        DownloadFailureReason.TOO_LARGE ->
+                            R.string.snackbar_download_failed_too_large
+                        DownloadFailureReason.STORAGE ->
+                            R.string.snackbar_download_failed_storage
+                        DownloadFailureReason.NETWORK, null ->
+                            R.string.snackbar_download_failed_network
+                    }
+                    DownloadStatus.RUNNING -> R.string.snackbar_download_started
+                }
+                emitSnackbar(messageResId)
+            }
+        }
+        viewModelScope.launch {
+            tabManager.state
+                .map { it.activeTabId }
+                .distinctUntilChanged()
+                .flatMapLatest { tabManager.activeSession.state }
+                .map { it.downloadNotice }
+                .distinctUntilChanged()
+                .collect { notice ->
+                    if (notice == null) return@collect
+                    if (notice == DownloadNotice.UNSUPPORTED_LINK) {
+                        emitSnackbar(R.string.snackbar_download_unsupported_link)
+                    }
+                    tabManager.activeSession.consumeDownloadNotice()
+                }
         }
         viewModelScope.launch {
             tabManager.state
@@ -485,6 +546,44 @@ class BrowserViewModel(
         }
     }
 
+    fun confirmPendingDownload() {
+        val request = _uiState.value.tabSnapshot.pendingDownload ?: return
+        activeTabSession.consumePendingDownload()
+        _uiState.update { it.copy(isOverflowMenuOpen = false) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appContainer.startDownload(request)
+            emitSnackbar(R.string.snackbar_download_started)
+        } else {
+            // API 26–28: wajib SAF ACTION_CREATE_DOCUMENT dari Activity (nol izin storage).
+            awaitingSafDownload = request
+            _safDocumentRequests.tryEmit(request)
+        }
+    }
+
+    fun dismissPendingDownload() {
+        activeTabSession.consumePendingDownload()
+    }
+
+    fun onSafDocumentCreated(uri: Uri?) {
+        val request = awaitingSafDownload
+        awaitingSafDownload = null
+        if (request == null) return
+        if (uri == null) {
+            emitSnackbar(R.string.snackbar_download_picker_cancelled)
+            return
+        }
+        appContainer.startDownload(request, uri)
+        emitSnackbar(R.string.snackbar_download_started)
+    }
+
+    fun cancelActiveDownload(id: String) {
+        appContainer.downloadManager.cancelDownload(id)
+    }
+
+    fun clearCompletedDownloads() {
+        appContainer.downloadManager.clearCompleted()
+    }
+
     fun setThemePreference(theme: AppThemePreference) {
         viewModelScope.launch(appContainer.dispatchers.io) {
             appContainer.preferencesRepository.setTheme(theme)
@@ -611,7 +710,8 @@ class BrowserViewModel(
 
     /**
      * Prioritas Back (Fase 5A-1):
-     * 1 ClearDataDialog -> 2 Settings -> 3 Library -> 4 TabSwitcher -> 5 OverflowMenu ->
+     * 1 ClearDataDialog -> 2 DownloadConfirmDialog -> 3 Settings -> 4 Library ->
+     * 5 TabSwitcher -> 6 OverflowMenu ->
      * 6 SiteInfoSheet -> 7 FullscreenVideo -> 8 ReaderMode -> 9 ExternalApp ->
      * 10 Permission -> 11 FindInPage -> 12 BlockedBanner -> 13 Omnibox ->
      * 14 WebView goBack -> 15 StartPage -> 16 false (Predictive Back exit).
@@ -623,6 +723,10 @@ class BrowserViewModel(
 
         if (current.isClearDataDialogOpen) {
             closeClearDataDialog()
+            return true
+        }
+        if (snapshot.pendingDownload != null) {
+            session.consumePendingDownload()
             return true
         }
         if (current.isSettingsScreenOpen) {

@@ -2,6 +2,7 @@ package app.kestrel.browser.engine.tab
 
 import android.view.ViewGroup
 import app.kestrel.browser.core.model.FindInPageState
+import app.kestrel.browser.engine.contract.DownloadRequest
 import app.kestrel.browser.core.model.ReaderArticle
 import app.kestrel.browser.core.model.ReaderBlock
 import app.kestrel.browser.core.model.ReaderBlockType
@@ -60,6 +61,8 @@ class TabManagerTest {
             private set
         var closeReaderCount = 0
             private set
+        var consumePendingDownloadCount = 0
+            private set
 
         override fun loadInput(rawInput: String) {
             loadUrlDirect(rawInput)
@@ -84,6 +87,7 @@ class TabManagerTest {
             closeFindInPage()
             exitFullscreen()
             closeReaderMode()
+            consumePendingDownload()
             _state.update { it.copy(isOnStartPage = true, currentUrl = "", displayHost = "") }
         }
 
@@ -134,6 +138,36 @@ class TabManagerTest {
         }
 
         override fun isContentAtTop(): Boolean = true
+
+        override fun consumePendingDownload() {
+            if (_state.value.pendingDownload == null) return
+            consumePendingDownloadCount += 1
+            _state.update { it.copy(pendingDownload = null) }
+        }
+
+        override fun consumeDownloadNotice() {
+            if (_state.value.downloadNotice == null) return
+            _state.update { it.copy(downloadNotice = null) }
+        }
+
+        fun requestDownloadForTest() {
+            _state.update {
+                it.copy(
+                    pendingDownload = DownloadRequest(
+                        url = "https://example.com/files/report.pdf",
+                        fileName = "report.pdf",
+                        mimeType = "application/pdf",
+                        contentLength = 2048L,
+                        userAgent = null,
+                        sessionType = sessionType,
+                        isPrivateProfileIsolated = true,
+                        sourceHost = "example.com",
+                        isPotentiallyDangerous = false,
+                        isInsecureHttp = false,
+                    ),
+                )
+            }
+        }
 
         override fun openReaderMode() {
             val current = _state.value
@@ -207,6 +241,7 @@ class TabManagerTest {
             closeFindInPage()
             exitFullscreen()
             closeReaderMode()
+            consumePendingDownload()
             suspendCount += 1
             _lifecycleState = TabLifecycleState.DISCARDED
             _state.update { it.copy(lifecycleState = TabLifecycleState.DISCARDED) }
@@ -225,6 +260,7 @@ class TabManagerTest {
             closeFindInPage()
             exitFullscreen()
             closeReaderMode()
+            consumePendingDownload()
             destroyCount += 1
             eventLog += "destroy:${sessionType.name}:${tabId.value}"
         }
@@ -562,5 +598,43 @@ class TabManagerTest {
         assertEquals(1, session1.destroyCount)
         assertEquals(2, session1.closeReaderCount)
         assertNull(session1.state.value.readerArticle)
+    }
+
+    @Test
+    fun pendingDownload_isRamOnlyAndClearedOnSuspendAndDestroy() {
+        val log = mutableListOf<String>()
+        val sessions = linkedMapOf<TabId, FakeWebTabSession>()
+        val manager = TabManager(
+            maxWarmTabs = 0,
+            isPrivateProfileIsolated = true,
+            sessionFactory = { id, type ->
+                FakeWebTabSession(id, type, log).also { sessions[id] = it }
+            },
+            onPrivateSessionCleared = { log += "clear_private" },
+        )
+        val tab1 = manager.activeSession.tabId
+        val session1 = sessions.getValue(tab1)
+        session1.loadUrlDirect("https://example.com/files")
+        session1.requestDownloadForTest()
+        assertNotNull(session1.state.value.pendingDownload)
+
+        // maxWarmTabs = 0 -> tab1 langsung DISCARDED; permintaan konfirmasi wajib dilepas.
+        val tab2 = manager.createTab(SessionType.NORMAL)
+        val session2 = sessions.getValue(tab2)
+        assertEquals(TabLifecycleState.DISCARDED, session1.lifecycleState)
+        assertNull(session1.state.value.pendingDownload)
+        assertEquals(1, session1.consumePendingDownloadCount)
+        assertNull(session2.state.value.pendingDownload)
+
+        // Kembali ke tab1: tidak ada permintaan yang dipersistensi.
+        assertTrue(manager.selectTab(tab1))
+        assertNull(session1.state.value.pendingDownload)
+        session1.requestDownloadForTest()
+        assertNotNull(session1.state.value.pendingDownload)
+
+        manager.closeTab(tab1)
+        assertEquals(1, session1.destroyCount)
+        assertEquals(2, session1.consumePendingDownloadCount)
+        assertNull(session1.state.value.pendingDownload)
     }
 }

@@ -3,17 +3,21 @@ package app.kestrel.browser.core.di
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.net.Uri
 import app.kestrel.browser.BuildConfig
 import app.kestrel.browser.core.dispatchers.AppDispatchers
 import app.kestrel.browser.core.dispatchers.DefaultAppDispatchers
 import app.kestrel.browser.core.log.KestrelLog
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.UserPreferences
+import app.kestrel.browser.core.url.UrlClassifier
 import app.kestrel.browser.data.db.KestrelDatabase
+import app.kestrel.browser.data.download.BrowserDownloadManager
 import app.kestrel.browser.data.preferences.UserPreferencesRepository
 import app.kestrel.browser.data.repository.BrowserDataRepository
 import app.kestrel.browser.engine.contract.BrowserEngine
 import app.kestrel.browser.engine.contract.ClearBrowsingDataOptions
+import app.kestrel.browser.engine.contract.DownloadRequest
 import app.kestrel.browser.engine.tab.TabManager
 import app.kestrel.browser.engine.webview.AndroidWebViewEngine
 import app.kestrel.browser.security.PolicyEngine
@@ -72,6 +76,15 @@ class AppContainer(
 
     private val _webNewTabEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val webNewTabEvents: SharedFlow<Unit> = _webNewTabEvents.asSharedFlow()
+
+    val downloadManager: BrowserDownloadManager = BrowserDownloadManager(
+        applicationContext = appContext,
+        dispatchers = dispatchers,
+        scope = appScope,
+        policyEngine = policyEngine,
+        cookieHeaderProvider = browserEngine::resolveCookieHeader,
+        gpcHeaderProvider = ::shouldSendGpcForUrl,
+    )
 
     val tabManager: TabManager
 
@@ -138,6 +151,20 @@ class AppContainer(
                 tabManager.clearNormalWebStateAcrossTabs()
             }
         }
+    }
+
+    /**
+     * Memulai unduhan yang sudah dikonfirmasi pengguna.
+     * [targetSafUri] wajib diisi pada API 26–28 (hasil ACTION_CREATE_DOCUMENT); null pada API 29+.
+     */
+    fun startDownload(request: DownloadRequest, targetSafUri: Uri? = null) {
+        downloadManager.startDownload(request, targetSafUri)
+    }
+
+    private fun shouldSendGpcForUrl(sessionType: SessionType, url: String): Boolean {
+        if (!shieldEngine.isEnabledGlobally) return false
+        val host = UrlClassifier.parseUrlInfo(url)?.host ?: return false
+        return !shieldEngine.isSiteAllowlisted(sessionType, host)
     }
 
     private fun recordHistoryVisitAsync(
