@@ -520,6 +520,7 @@ class TabManagerTest {
         assertTrue(session1.desktopModeRequested)
         assertTrue(session1.state.value.isDesktopMode)
         assertFalse(session2.state.value.isDesktopMode)
+    }
 
     @Test
     fun readerMode_isRamOnlyPerTabAndClearedOnSuspendAndDestroy() {
