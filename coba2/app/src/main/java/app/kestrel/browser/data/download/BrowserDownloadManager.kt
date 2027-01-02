@@ -219,7 +219,7 @@ class BrowserDownloadManager(
                 break
             }
 
-            val finalConnection = connection ?: throw DownloadException(DownloadFailureReason.NETWORK)
+            val finalConnection = connection
             val declaredLength = finalConnection.contentLengthLong
             if (declaredLength > MAX_DOWNLOAD_BYTES) {
                 throw DownloadException(DownloadFailureReason.TOO_LARGE)

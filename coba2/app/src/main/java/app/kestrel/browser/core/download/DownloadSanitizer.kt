@@ -178,23 +178,28 @@ object DownloadSanitizer {
         val parts = mutableListOf<String>()
         val builder = StringBuilder(header.length)
         var inQuotes = false
-        var escaped = false
-        for (ch in header) {
+        var index = 0
+        while (index < header.length) {
+            val ch = header[index]
             when {
-                escaped -> {
-                    builder.append(ch)
-                    escaped = false
+                inQuotes && ch == '\\' && index + 1 < header.length && header[index + 1] == '"' -> {
+                    builder.append('"')
+                    index += 2
                 }
-                inQuotes && ch == '\\' -> escaped = true
                 ch == '"' -> {
                     inQuotes = !inQuotes
                     builder.append(ch)
+                    index += 1
                 }
                 ch == ';' && !inQuotes -> {
                     parts.add(builder.toString())
                     builder.setLength(0)
+                    index += 1
                 }
-                else -> builder.append(ch)
+                else -> {
+                    builder.append(ch)
+                    index += 1
+                }
             }
         }
         parts.add(builder.toString())
@@ -322,6 +327,7 @@ object DownloadSanitizer {
                 val isSlash = a == '2' && (b == 'f' || b == 'F')
                 val isBackslash = a == '5' && (b == 'c' || b == 'C')
                 if (isSlash || isBackslash) {
+                    builder.append('/')
                     index += 3
                     continue
                 }
