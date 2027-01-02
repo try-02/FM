@@ -283,12 +283,7 @@ class BrowserDownloadManager(
         if (gpcHeaderProvider(request.sessionType, url)) {
             connection.setRequestProperty("Sec-GPC", "1")
         }
-        if (cookieHeader != null &&
-            cookieOrigin != null &&
-            UrlSanitizer.extractOriginKey(url) == cookieOrigin
-        ) {
-            connection.setRequestProperty("Cookie", cookieHeader)
-        }if (cookieHeader != null) {
+        if (cookieHeader != null) {
             connection.setRequestProperty("Cookie", cookieHeader)
         }
         connection.connect()
