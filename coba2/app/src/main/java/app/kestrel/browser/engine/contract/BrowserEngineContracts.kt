@@ -4,6 +4,7 @@ import android.view.ViewGroup
 import app.kestrel.browser.core.model.BlockedSchemeReason
 import app.kestrel.browser.core.model.ConnectionSecurityState
 import app.kestrel.browser.core.model.EngineLoadError
+import app.kestrel.browser.core.model.FindInPageState
 import app.kestrel.browser.core.model.InsecureHttpReason
 import app.kestrel.browser.core.model.MalformedUrlReason
 import app.kestrel.browser.core.model.SessionType
@@ -97,6 +98,9 @@ data class TabNavigationSnapshot(
     val blockedNotice: BlockedNotice? = null,
     val loadError: EngineErrorState? = null,
     val isRendererDead: Boolean = false,
+    val isDesktopMode: Boolean = false,
+    val isFullscreen: Boolean = false,
+    val findInPageState: FindInPageState? = null,
 )
 
 interface WebTabSession {
@@ -129,6 +133,24 @@ interface WebTabSession {
     fun dismissExternalAppPrompt()
     fun dismissBlockedNotice()
     fun recoverFromRendererCrash()
+
+    fun setDesktopMode(enabled: Boolean)
+
+    fun startFindInPage()
+
+    fun updateFindQuery(rawQuery: String)
+
+    fun findNext(forward: Boolean)
+
+    fun closeFindInPage()
+
+    fun isContentAtTop(): Boolean
+
+    fun exitFullscreen()
+
+    fun attachFullscreenHost(container: ViewGroup)
+
+    fun detachFullscreenHost()
 
     fun attachToHost(container: ViewGroup)
     fun detachFromHost()

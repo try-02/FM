@@ -69,15 +69,11 @@ class TabManager(
         }
 
     init {
-        val normalizedCap = maxWarmTabs.coerceAtLeast(0)
         val initialTab = createManagedTabLocked(SessionType.NORMAL, nextOrderLocked())
         initialTab.session.onResume()
         orderedTabs.add(initialTab)
         activeId = initialTab.session.tabId
         _state = MutableStateFlow(buildSnapshotLocked())
-        if (normalizedCap < 0) {
-            // Unreachable due to coerceAtLeast(0); keeps structure explicit.
-        }
     }
 
     fun createTab(

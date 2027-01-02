@@ -1,6 +1,7 @@
 package app.kestrel.browser.engine.tab
 
 import android.view.ViewGroup
+import app.kestrel.browser.core.model.FindInPageState
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.engine.contract.TabLifecycleState
@@ -16,18 +17,18 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TabManagerTest {
-
     private class FakeWebTabSession(
         override val tabId: TabId,
         override val sessionType: SessionType,
         private val eventLog: MutableList<String>,
     ) : WebTabSession {
-
         private var _lifecycleState: TabLifecycleState = TabLifecycleState.ACTIVE
         override val lifecycleState: TabLifecycleState
             get() = _lifecycleState
@@ -48,6 +49,12 @@ class TabManagerTest {
             private set
         var destroyCount = 0
             private set
+        var closeFindCount = 0
+            private set
+        var exitFullscreenCount = 0
+            private set
+        var desktopModeRequested = false
+            private set
 
         override fun loadInput(rawInput: String) {
             loadUrlDirect(rawInput)
@@ -67,7 +74,10 @@ class TabManagerTest {
         override fun stopLoading() = Unit
         override fun goBack(): Boolean = false
         override fun goForward(): Boolean = false
+
         override fun goToStartPage() {
+            closeFindInPage()
+            exitFullscreen()
             _state.update { it.copy(isOnStartPage = true, currentUrl = "", displayHost = "") }
         }
 
@@ -80,7 +90,6 @@ class TabManagerTest {
         ) = Unit
 
         override fun clearInMemoryWebStateForNormal() = Unit
-
         override fun proceedPastSslError() = Unit
         override fun cancelSslError() = Unit
         override fun proceedInsecureHttp() = Unit
@@ -89,10 +98,59 @@ class TabManagerTest {
         override fun dismissExternalAppPrompt() = Unit
         override fun dismissBlockedNotice() = Unit
         override fun recoverFromRendererCrash() = Unit
+
+        override fun setDesktopMode(enabled: Boolean) {
+            desktopModeRequested = enabled
+            _state.update { it.copy(isDesktopMode = enabled) }
+        }
+
+        override fun startFindInPage() {
+            val current = _state.value
+            if (current.isOnStartPage || current.isFullscreen || current.isRendererDead) return
+            if (current.findInPageState != null) return
+            _state.update { it.copy(findInPageState = FindInPageState()) }
+        }
+
+        override fun updateFindQuery(rawQuery: String) {
+            val sanitized = rawQuery.take(FindInPageState.MAX_QUERY_LENGTH)
+            _state.update { current ->
+                val existing = current.findInPageState ?: return@update current
+                current.copy(findInPageState = existing.copy(query = sanitized))
+            }
+        }
+
+        override fun findNext(forward: Boolean) = Unit
+
+        override fun closeFindInPage() {
+            if (_state.value.findInPageState == null) return
+            closeFindCount += 1
+            _state.update { it.copy(findInPageState = null) }
+        }
+
+        override fun isContentAtTop(): Boolean = true
+
+        override fun exitFullscreen() {
+            if (!_state.value.isFullscreen) return
+            exitFullscreenCount += 1
+            _state.update { it.copy(isFullscreen = false) }
+        }
+
+        override fun attachFullscreenHost(container: ViewGroup) = Unit
+
+        override fun detachFullscreenHost() {
+            exitFullscreen()
+        }
+
+        fun enterFullscreenForTest() {
+            _state.update { it.copy(isFullscreen = true) }
+        }
+
         override fun attachToHost(container: ViewGroup) = Unit
         override fun detachFromHost() = Unit
 
         override fun onPause() {
+            closeFindInPage()
+            exitFullscreen()
             if (_lifecycleState != TabLifecycleState.DISCARDED) {
                 _lifecycleState = TabLifecycleState.WARM
                 _state.update { it.copy(lifecycleState = TabLifecycleState.WARM) }
@@ -108,6 +166,8 @@ class TabManagerTest {
 
         override fun suspendToDiscarded() {
             if (_lifecycleState == TabLifecycleState.DISCARDED) return
+            closeFindInPage()
+            exitFullscreen()
             suspendCount += 1
             _lifecycleState = TabLifecycleState.DISCARDED
             _state.update { it.copy(lifecycleState = TabLifecycleState.DISCARDED) }
@@ -123,6 +183,8 @@ class TabManagerTest {
         }
 
         override fun destroy() {
+            closeFindInPage()
+            exitFullscreen()
             destroyCount += 1
             eventLog += "destroy:${sessionType.name}:${tabId.value}"
         }
@@ -137,7 +199,6 @@ class TabManagerTest {
             sessionFactory = { id, type -> FakeWebTabSession(id, type, log) },
             onPrivateSessionCleared = { log += "clear_private" },
         )
-
         val snap = manager.state.value
         assertEquals(1, snap.tabs.size)
         assertEquals(1, snap.normalTabCount)
@@ -159,19 +220,16 @@ class TabManagerTest {
             },
             onPrivateSessionCleared = { log += "clear_private" },
         )
-
         val tab1 = manager.activeSession.tabId
         val tab2 = manager.createTab(SessionType.NORMAL)
         val tab3 = manager.createTab(SessionType.NORMAL)
         val tab4 = manager.createTab(SessionType.NORMAL)
-
         assertEquals(tab4, manager.activeSession.tabId)
         assertEquals(TabLifecycleState.DISCARDED, sessions.getValue(tab1).lifecycleState)
         assertEquals(TabLifecycleState.WARM, sessions.getValue(tab2).lifecycleState)
         assertEquals(TabLifecycleState.WARM, sessions.getValue(tab3).lifecycleState)
         assertEquals(TabLifecycleState.ACTIVE, sessions.getValue(tab4).lifecycleState)
         assertEquals(1, sessions.getValue(tab1).suspendCount)
-
         // Pilih kembali tab1 yang DISCARDED -> harus restore tab1 dan evict tab2 (LRU tertua).
         assertTrue(manager.selectTab(tab1))
         assertEquals(tab1, manager.activeSession.tabId)
@@ -194,24 +252,20 @@ class TabManagerTest {
             },
             onPrivateSessionCleared = { log += "clear_private" },
         )
-
         val tab1 = manager.activeSession.tabId
         val tab2 = manager.createTab(SessionType.NORMAL)
         val tab3 = manager.createTab(SessionType.NORMAL)
         val tab4 = manager.createTab(SessionType.NORMAL) // ACTIVE, warm = {tab1, tab2, tab3}
-
         // UI_HIDDEN dengan maxWarmTabs = 3 -> pangkas WARM menjadi maksimal 1 (tab3 tersisa WARM)
         manager.onTrimMemory(isBackgroundOrSevere = false, isUiHidden = true)
         assertEquals(TabLifecycleState.DISCARDED, sessions.getValue(tab1).lifecycleState)
         assertEquals(TabLifecycleState.DISCARDED, sessions.getValue(tab2).lifecycleState)
         assertEquals(TabLifecycleState.WARM, sessions.getValue(tab3).lifecycleState)
         assertEquals(TabLifecycleState.ACTIVE, sessions.getValue(tab4).lifecycleState)
-
         // BACKGROUND / Severe -> suspend seluruh WARM tersisa, pertahankan ACTIVE
         manager.onTrimMemory(isBackgroundOrSevere = true, isUiHidden = false)
         assertEquals(TabLifecycleState.DISCARDED, sessions.getValue(tab3).lifecycleState)
         assertEquals(TabLifecycleState.ACTIVE, sessions.getValue(tab4).lifecycleState)
-
         // Bila maxWarmTabs <= 1, UI_HIDDEN langsung memangkas WARM menjadi 0
         val lowRamManager = TabManager(
             maxWarmTabs = 1,
@@ -240,22 +294,18 @@ class TabManagerTest {
             },
             onPrivateSessionCleared = { log += "clear_private" },
         )
-
         val normalTab = manager.activeSession.tabId
         val priv1 = manager.createTab(SessionType.PRIVATE)
         val priv2 = manager.createTab(SessionType.PRIVATE)
-
         // Tutup priv1: masih ada priv2 -> jangan bersihkan profil privat dulu
         manager.closeTab(priv1)
         assertEquals(1, sessions.getValue(priv1).destroyCount)
         assertFalse(log.contains("clear_private"))
         assertEquals(priv2, manager.activeSession.tabId)
-
         // Tutup priv2 (tab privat terakhir): clear_private wajib dipanggil SETELAH destroy priv2
         manager.closeTab(priv2)
         assertEquals(1, sessions.getValue(priv2).destroyCount)
         assertEquals(normalTab, manager.activeSession.tabId)
-
         val destroyPriv2Idx = log.indexOf("destroy:PRIVATE:${priv2.value}")
         val clearIdx = log.indexOf("clear_private")
         assertTrue(destroyPriv2Idx >= 0)
@@ -269,7 +319,6 @@ class TabManagerTest {
         val log = mutableListOf<String>()
         val sessions = linkedMapOf<TabId, FakeWebTabSession>()
         val testScope = TestScope(UnconfinedTestDispatcher())
-
         val manager = TabManager(
             maxWarmTabs = 3,
             isPrivateProfileIsolated = true,
@@ -279,37 +328,30 @@ class TabManagerTest {
             onPrivateSessionCleared = { log += "clear_private" },
             scope = testScope,
         )
-
         val normalTab1 = manager.activeSession.tabId
         sessions.getValue(normalTab1).loadUrlDirect("https://example.com")
         val normalTab2 = manager.createTab(SessionType.NORMAL, "https://duckduckgo.com")
         val priv1 = manager.createTab(SessionType.PRIVATE, "https://private1.example")
         val priv2 = manager.createTab(SessionType.PRIVATE, "https://private2.example")
-
         manager.burnPrivateTabs()
-
         assertEquals(1, sessions.getValue(priv1).destroyCount)
         assertEquals(1, sessions.getValue(priv2).destroyCount)
         assertEquals(0, sessions.getValue(normalTab1).destroyCount)
         assertEquals(0, sessions.getValue(normalTab2).destroyCount)
-
         // Semua tab privat harus hancur sebelum clear_private dipanggil tepat satu kali
         val clearIndex = log.indexOf("clear_private")
         val destroyPriv1Index = log.indexOf("destroy:PRIVATE:${priv1.value}")
         val destroyPriv2Index = log.indexOf("destroy:PRIVATE:${priv2.value}")
         assertEquals(1, log.count { it == "clear_private" })
         assertTrue(clearIndex > destroyPriv1Index && clearIndex > destroyPriv2Index)
-
         val snap = manager.state.value
         assertEquals(2, snap.normalTabCount)
         assertEquals(0, snap.privateTabCount)
         assertEquals(SessionType.NORMAL, snap.activeSessionType)
         assertEquals(normalTab2, snap.activeTabId)
-
         // Kolektor untuk priv1/priv2 harus sudah dibatalkan (tidak mengganggu state setelah burn)
         assertEquals(2, snap.tabs.size)
         assertNotEquals(priv1, snap.activeTabId)
-
         manager.destroyAll()
     }
 
@@ -322,10 +364,8 @@ class TabManagerTest {
             sessionFactory = { id, type -> FakeWebTabSession(id, type, log) },
             onPrivateSessionCleared = { log += "clear_private" },
         )
-
         val onlyTab = manager.activeSession.tabId
         manager.closeTab(onlyTab)
-
         val snap = manager.state.value
         assertEquals(1, snap.tabs.size)
         assertEquals(SessionType.NORMAL, snap.activeSessionType)
@@ -339,5 +379,109 @@ class TabManagerTest {
         assertEquals(1, TabManager.recommendedWarmTabs(isLowRamDevice = false, memoryClassMb = 128))
         assertEquals(2, TabManager.recommendedWarmTabs(isLowRamDevice = false, memoryClassMb = 256))
         assertEquals(3, TabManager.recommendedWarmTabs(isLowRamDevice = false, memoryClassMb = 512))
+    }
+
+    @Test
+    fun switchingTabs_closesFindInPageAndExitsFullscreenOnPreviousTabExactlyOnce() {
+        val log = mutableListOf<String>()
+        val sessions = linkedMapOf<TabId, FakeWebTabSession>()
+        val manager = TabManager(
+            maxWarmTabs = 2,
+            isPrivateProfileIsolated = true,
+            sessionFactory = { id, type ->
+                FakeWebTabSession(id, type, log).also { sessions[id] = it }
+            },
+            onPrivateSessionCleared = { log += "clear_private" },
+        )
+        val tab1 = manager.activeSession.tabId
+        val session1 = sessions.getValue(tab1)
+        session1.loadUrlDirect("https://example.com/article")
+        session1.startFindInPage()
+        session1.updateFindQuery("kestrel")
+        session1.enterFullscreenForTest()
+        assertNotNull(session1.state.value.findInPageState)
+        assertEquals("kestrel", session1.state.value.findInPageState?.query)
+        assertTrue(session1.state.value.isFullscreen)
+
+        val tab2 = manager.createTab(SessionType.NORMAL)
+
+        assertNull(session1.state.value.findInPageState)
+        assertFalse(session1.state.value.isFullscreen)
+        assertEquals(1, session1.closeFindCount)
+        assertEquals(1, session1.exitFullscreenCount)
+        assertNull(sessions.getValue(tab2).state.value.findInPageState)
+        assertFalse(sessions.getValue(tab2).state.value.isFullscreen)
+    }
+
+    @Test
+    fun suspendAndDestroy_clearFindInPageAndFullscreenWithoutDoubleCallback() {
+        val log = mutableListOf<String>()
+        val sessions = linkedMapOf<TabId, FakeWebTabSession>()
+        val manager = TabManager(
+            maxWarmTabs = 0,
+            isPrivateProfileIsolated = true,
+            sessionFactory = { id, type ->
+                FakeWebTabSession(id, type, log).also { sessions[id] = it }
+            },
+            onPrivateSessionCleared = { log += "clear_private" },
+        )
+        val tab1 = manager.activeSession.tabId
+        val session1 = sessions.getValue(tab1)
+        session1.loadUrlDirect("https://example.com/video")
+        session1.startFindInPage()
+        session1.enterFullscreenForTest()
+
+        // createTab -> onPause lalu suspendToDiscarded: pembersihan hanya boleh terhitung sekali.
+        manager.createTab(SessionType.NORMAL)
+        assertEquals(TabLifecycleState.DISCARDED, session1.lifecycleState)
+        assertEquals(1, session1.closeFindCount)
+        assertEquals(1, session1.exitFullscreenCount)
+        assertNull(session1.state.value.findInPageState)
+        assertFalse(session1.state.value.isFullscreen)
+
+        assertTrue(manager.selectTab(tab1))
+        session1.startFindInPage()
+        session1.enterFullscreenForTest()
+        manager.closeTab(tab1)
+
+        assertEquals(1, session1.destroyCount)
+        assertEquals(2, session1.closeFindCount)
+        assertEquals(2, session1.exitFullscreenCount)
+        assertNull(session1.state.value.findInPageState)
+        assertFalse(session1.state.value.isFullscreen)
+    }
+
+    @Test
+    fun desktopMode_isPerTabRamOnlyAndSurvivesDiscardRestore() {
+        val log = mutableListOf<String>()
+        val sessions = linkedMapOf<TabId, FakeWebTabSession>()
+        val manager = TabManager(
+            maxWarmTabs = 0,
+            isPrivateProfileIsolated = true,
+            sessionFactory = { id, type ->
+                FakeWebTabSession(id, type, log).also { sessions[id] = it }
+            },
+            onPrivateSessionCleared = { log += "clear_private" },
+        )
+        val tab1 = manager.activeSession.tabId
+        val session1 = sessions.getValue(tab1)
+        session1.loadUrlDirect("https://example.com/")
+        session1.setDesktopMode(true)
+        assertTrue(session1.state.value.isDesktopMode)
+
+        val tab2 = manager.createTab(SessionType.NORMAL)
+        val session2 = sessions.getValue(tab2)
+        assertFalse(session2.state.value.isDesktopMode)
+        assertFalse(session2.desktopModeRequested)
+        assertEquals(TabLifecycleState.DISCARDED, session1.lifecycleState)
+
+        assertTrue(manager.selectTab(tab1))
+        assertEquals(TabLifecycleState.ACTIVE, session1.lifecycleState)
+        assertTrue(session1.desktopModeRequested)
+        assertTrue(session1.state.value.isDesktopMode)
+        assertFalse(session2.state.value.isDesktopMode)
+
+        session1.setDesktopMode(false)
+        assertFalse(session1.state.value.isDesktopMode)
     }
 }

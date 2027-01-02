@@ -96,10 +96,10 @@
     <string name="site_info_protections_header">Perlindungan Aktif</string>
     <string name="site_info_protection_cookies_blocked">Cookie pihak ketiga: Diblokir</string>
     <string name="site_info_protection_cookies_allowed">Cookie pihak ketiga: Diizinkan oleh pengaturan</string>
-    <string name="site_info_protection_gpc_header_active">Header Sec-GPC: 1 aktif untuk situs ini</string>
-    <string name="site_info_protection_gpc_header_paused">Header Sec-GPC: 1 dijeda sementara untuk situs ini</string>
-    <string name="site_info_protection_gpc_js_enabled">navigator.globalPrivacyControl: Aktif (tanpa bridge JS)</string>
-    <string name="site_info_protection_gpc_js_unsupported">navigator.globalPrivacyControl: Tidak didukung versi WebView ini</string>
+    <string name="site_info_protection_gpc_header_active">Header HTTP Sec-GPC: 1 dikirim saat navigasi langsung &amp; muat ulang dari aplikasi (tidak pada setiap subresource)</string>
+    <string name="site_info_protection_gpc_header_paused">Header HTTP Sec-GPC: 1 tidak dikirim untuk situs ini karena Shield nonaktif</string>
+    <string name="site_info_protection_gpc_js_enabled">Sinyal JS navigator.globalPrivacyControl = true disuntikkan di semua halaman HTTP/HTTPS, terlepas dari status Shield situs ini</string>
+    <string name="site_info_protection_gpc_js_unsupported">Sinyal JS navigator.globalPrivacyControl tidak tersedia: WebView ini belum mendukung document-start script</string>
     <string name="site_info_protection_js_enabled">JavaScript: Aktif (nol @JavascriptInterface)</string>
     <string name="site_info_protection_js_disabled">JavaScript: Dinonaktifkan melalui Pengaturan</string>
     <string name="site_info_action_copy_clean">Salin URL Bersih</string>
@@ -271,4 +271,15 @@
     <string name="permission_kind_midi">Perangkat MIDI</string>
     <string name="permission_kind_local_network">Jaringan Lokal</string>
     <string name="permission_action_deny">Mengerti / Tolak</string>
+    <string name="menu_desktop_mode_off">Situs Desktop</string>
+    <string name="menu_desktop_mode_on">Situs Desktop: Aktif</string>
+    <string name="menu_find_in_page">Cari di Halaman</string>
+    <string name="find_in_page_hint">Cari teks di halaman ini</string>
+    <string name="find_in_page_count_format">%1$d/%2$d</string>
+    <string name="find_in_page_cd_clear_query">Bersihkan kata pencarian</string>
+    <string name="find_in_page_cd_previous">Hasil sebelumnya</string>
+    <string name="find_in_page_cd_next">Hasil berikutnya</string>
+    <string name="find_in_page_cd_close">Tutup pencarian di halaman</string>
+    <string name="pull_refresh_cd_loading">Memuat ulang halaman</string>
+    <string name="blocked_malformed_title">Alamat tidak valid diblokir</string>
 </resources>

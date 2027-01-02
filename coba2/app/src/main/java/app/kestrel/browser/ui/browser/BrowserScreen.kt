@@ -4,11 +4,15 @@ import android.content.Intent
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,6 +42,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -68,9 +73,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -84,9 +94,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.kestrel.browser.R
 import app.kestrel.browser.core.model.AppThemePreference
 import app.kestrel.browser.core.model.ConnectionSecurityState
+import app.kestrel.browser.core.model.FindInPageState
 import app.kestrel.browser.core.model.SearchEnginePreset
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
@@ -108,6 +122,23 @@ import app.kestrel.browser.ui.overlays.SslErrorInterstitial
 import app.kestrel.browser.ui.settings.SettingsScreen
 import app.kestrel.browser.ui.tabs.TabSwitcherSheet
 import app.kestrel.browser.ui.theme.KestrelThemeDefaults
+import kotlin.math.abs
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Pull-to-Refresh native Compose (tanpa dependency baru, tanpa @OptIn).
+ *
+ * Catatan platform: `WebView` TIDAK mengimplementasikan nested scrolling, sehingga
+ * `PullToRefreshBox` Material 3 (meski sudah stabil di 1.5.0) tidak akan pernah menerima
+ * onPreScroll dari AndroidView(WebView). Karena itu dipakai pengamat pointer non-consuming
+ * pada PointerEventPass.Initial yang dipasang langsung pada modifier AndroidView:
+ * sentuhan, scroll, dan pinch-zoom WebView tidak pernah diubah atau dikonsumsi.
+ */
+private const val PULL_REFRESH_TRIGGER_DISTANCE_DP = 72f
+private const val PULL_REFRESH_START_TIMEOUT_MS = 3_000L
+private const val PULL_REFRESH_MAX_DURATION_MS = 20_000L
+private const val PULL_REFRESH_DOMINANCE_RATIO = 1.5f
 
 @Composable
 fun BrowserScreen(
@@ -165,7 +196,6 @@ fun BrowserScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val snapshot = uiState.tabSnapshot
     val prefs = uiState.userPreferences
-
     val activeSnackbar = uiState.snackbarEvent
     val snackbarMessage = activeSnackbar?.let { stringResource(it.messageResId) }
     LaunchedEffect(activeSnackbar?.id, snackbarMessage) {
@@ -181,6 +211,13 @@ fun BrowserScreen(
             uiState.isTabSwitcherOpen ||
             uiState.isSiteInfoSheetOpen
 
+    // Jangan biarkan customView fullscreen yatim di belakang overlay lain.
+    LaunchedEffect(hasFullScreenOverlay, uiState.isClearDataDialogOpen, snapshot.isFullscreen) {
+        if (snapshot.isFullscreen && (hasFullScreenOverlay || uiState.isClearDataDialogOpen)) {
+            tabSession.exitFullscreen()
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -189,7 +226,6 @@ fun BrowserScreen(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideLayout = maxWidth >= 600.dp
                 val useTopToolbar = isWideLayout || prefs.toolbarPosition == ToolbarPosition.TOP
-
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (useTopToolbar) {
                         if (isWideLayout) {
@@ -215,6 +251,10 @@ fun BrowserScreen(
                                 onOpenClearDataDialog = onOpenClearDataDialog,
                                 onCopyUrl = onCopyUrl,
                                 onShareUrl = onShareUrl,
+                                onToggleDesktopMode = {
+                                    tabSession.setDesktopMode(!snapshot.isDesktopMode)
+                                },
+                                onStartFindInPage = { tabSession.startFindInPage() },
                             )
                         } else {
                             CompactBrowserToolbar(
@@ -240,14 +280,18 @@ fun BrowserScreen(
                                 onOpenClearDataDialog = onOpenClearDataDialog,
                                 onCopyUrl = onCopyUrl,
                                 onShareUrl = onShareUrl,
+                                onToggleDesktopMode = {
+                                    tabSession.setDesktopMode(!snapshot.isDesktopMode)
+                                },
+                                onStartFindInPage = { tabSession.startFindInPage() },
                             )
                         }
                         BrowserProgressStrip(
                             isLoading = snapshot.isLoading,
                             progress = snapshot.progress,
                         )
+                        FindInPageBarHost(tabSession = tabSession, snapshot = snapshot)
                     }
-
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -268,7 +312,6 @@ fun BrowserScreen(
                             onFocusOmnibox = { onOmniboxFocusChanged(true) },
                             onDismissBlockedNotice = { tabSession.dismissBlockedNotice() },
                         )
-
                         if (!hasFullScreenOverlay) {
                             SnackbarHost(
                                 hostState = snackbarHostState,
@@ -278,8 +321,8 @@ fun BrowserScreen(
                             )
                         }
                     }
-
                     if (!useTopToolbar) {
+                        FindInPageBarHost(tabSession = tabSession, snapshot = snapshot)
                         BrowserProgressStrip(
                             isLoading = snapshot.isLoading,
                             progress = snapshot.progress,
@@ -307,12 +350,15 @@ fun BrowserScreen(
                             onOpenClearDataDialog = onOpenClearDataDialog,
                             onCopyUrl = onCopyUrl,
                             onShareUrl = onShareUrl,
+                            onToggleDesktopMode = {
+                                tabSession.setDesktopMode(!snapshot.isDesktopMode)
+                            },
+                            onStartFindInPage = { tabSession.startFindInPage() },
                         )
                     }
                 }
             }
         }
-
         if (uiState.isSiteInfoSheetOpen && !snapshot.isOnStartPage) {
             SiteInfoSheet(
                 snapshot = snapshot,
@@ -328,7 +374,6 @@ fun BrowserScreen(
                 onDismiss = onCloseSiteInfoSheet,
             )
         }
-
         if (uiState.isTabSwitcherOpen) {
             TabSwitcherSheet(
                 tabManagerSnapshot = uiState.tabManagerSnapshot,
@@ -341,7 +386,6 @@ fun BrowserScreen(
                 onDismiss = onCloseTabSwitcher,
             )
         }
-
         if (uiState.isLibrarySheetOpen) {
             LibrarySheet(
                 selectedSegment = uiState.librarySegment,
@@ -355,7 +399,6 @@ fun BrowserScreen(
                 onDismiss = onCloseLibrarySheet,
             )
         }
-
         if (uiState.isSettingsScreenOpen) {
             SettingsScreen(
                 preferences = prefs,
@@ -375,7 +418,14 @@ fun BrowserScreen(
                 onClose = onCloseSettingsScreen,
             )
         }
-
+        if (snapshot.isFullscreen) {
+            key(tabSession.tabId) {
+                FullscreenVideoOverlay(
+                    tabSession = tabSession,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
         if (hasFullScreenOverlay) {
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -386,7 +436,6 @@ fun BrowserScreen(
             )
         }
     }
-
     if (uiState.isClearDataDialogOpen) {
         ClearBrowsingDataDialog(
             privateTabCount = uiState.tabManagerSnapshot.privateTabCount,
@@ -394,7 +443,6 @@ fun BrowserScreen(
             onDismiss = onCloseClearDataDialog,
         )
     }
-
     snapshot.pendingExternalApp?.let { externalPrompt ->
         ExternalAppConfirmDialog(
             prompt = externalPrompt,
@@ -404,7 +452,6 @@ fun BrowserScreen(
             onDismiss = { tabSession.dismissExternalAppPrompt() },
         )
     }
-
     snapshot.pendingPermission?.let { permissionPrompt ->
         PermissionPromptDialog(
             prompt = permissionPrompt,
@@ -421,13 +468,51 @@ private fun BrowserContentArea(
     onDismissBlockedNotice: () -> Unit,
 ) {
     val snapshot = uiState.tabSnapshot
+    val latestSnapshot by rememberUpdatedState(snapshot)
+    var pullRefreshActive by remember(tabSession.tabId) { mutableStateOf(false) }
+
+    // Indikator terkait state navigasi nyata + timeout pengaman agar tidak pernah macet.
+    LaunchedEffect(pullRefreshActive) {
+        if (!pullRefreshActive) return@LaunchedEffect
+        val started = withTimeoutOrNull(PULL_REFRESH_START_TIMEOUT_MS) {
+            snapshotFlow { latestSnapshot.value.isLoading }.first { it }
+        }
+        if (started == null) {
+            pullRefreshActive = false
+            return@LaunchedEffect
+        }
+        withTimeoutOrNull(PULL_REFRESH_MAX_DURATION_MS) {
+            snapshotFlow { latestSnapshot.value.isLoading }.first { !it }
+        }
+        pullRefreshActive = false
+    }
+
+    val pullToRefreshEnabled = !snapshot.isOnStartPage &&
+        !snapshot.isRendererDead &&
+        !snapshot.isFullscreen &&
+        !snapshot.isLoading &&
+        !uiState.isOmniboxFocused &&
+        snapshot.findInPageState == null &&
+        snapshot.pendingSslError == null &&
+        snapshot.pendingHttpWarning == null &&
+        snapshot.loadError == null
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (!snapshot.isOnStartPage && !snapshot.isRendererDead) {
+            val gestureModifier = if (pullToRefreshEnabled) {
+                rememberPullToRefreshModifier(tabSession = tabSession) {
+                    pullRefreshActive = true
+                    tabSession.reload()
+                }
+            } else {
+                Modifier
+            }
             key(tabSession.tabId) {
                 AndroidWebViewContainer(
                     tabSession = tabSession,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(gestureModifier),
                 )
             }
         } else if (snapshot.isOnStartPage) {
@@ -441,11 +526,9 @@ private fun BrowserContentArea(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-
         val sslError = snapshot.pendingSslError
         val httpWarning = snapshot.pendingHttpWarning
         val loadError = snapshot.loadError
-
         when {
             sslError != null -> {
                 SslErrorInterstitial(
@@ -471,7 +554,6 @@ private fun BrowserContentArea(
                 )
             }
         }
-
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -486,7 +568,6 @@ private fun BrowserContentArea(
                     onDismiss = onDismissBlockedNotice,
                 )
             }
-
             if (!snapshot.isOnStartPage &&
                 !uiState.isOmniboxFocused &&
                 sslError == null &&
@@ -496,6 +577,89 @@ private fun BrowserContentArea(
             ) {
                 UrlWarningBanner(warnings = snapshot.urlWarnings)
             }
+        }
+        if (pullRefreshActive) {
+            PullRefreshIndicator(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Pengamat gesture tarik-untuk-muat-ulang yang TIDAK PERNAH mengonsumsi event.
+ * Dipasang pada modifier AndroidView(WebView) sehingga berada pada rantai node yang sama
+ * (Initial pass: modifier ini lebih dulu daripada pointer handler internal AndroidViewHolder).
+ */
+@Composable
+private fun rememberPullToRefreshModifier(
+    tabSession: WebTabSession,
+    onRefreshTriggered: () -> Unit,
+): Modifier {
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val density = LocalDensity.current
+    val triggerDistancePx = remember(density) {
+        with(density) { PULL_REFRESH_TRIGGER_DISTANCE_DP.dp.toPx() }
+    }
+    val currentSession by rememberUpdatedState(tabSession)
+    val currentOnRefresh by rememberUpdatedState(onRefreshTriggered)
+    return remember(tabSession.tabId, touchSlop, triggerDistancePx) {
+        Modifier.pointerInput(tabSession.tabId) {
+            awaitEachGesture {
+                val down = awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = PointerEventPass.Initial,
+                )
+                // Hanya arm bila WebView BENAR-BENAR di paling atas pada saat awal sentuhan.
+                if (!currentSession.isContentAtTop()) return@awaitEachGesture
+                val pointerId = down.id
+                var totalX = 0f
+                var totalY = 0f
+                var directionDecided = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    // Multi-touch (pinch-zoom) => batalkan, jangan pernah refresh.
+                    if (event.changes.size > 1) break
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) break
+                    val delta = change.position - change.previousPosition
+                    totalX += delta.x
+                    totalY += delta.y
+                    if (!directionDecided) {
+                        if (abs(totalX) < touchSlop && abs(totalY) < touchSlop) continue
+                        directionDecided = true
+                        if (totalY <= 0f || abs(totalY) <= abs(totalX) * PULL_REFRESH_DOMINANCE_RATIO) {
+                            break
+                        }
+                    }
+                    if (totalY <= 0f) break
+                    if (totalY >= triggerDistancePx && currentSession.isContentAtTop()) {
+                        currentOnRefresh()
+                        break
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PullRefreshIndicator(modifier: Modifier = Modifier) {
+    val cd = stringResource(R.string.pull_refresh_cd_loading)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.primary,
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 3.dp,
+        modifier = modifier.semantics { contentDescription = cd },
+    ) {
+        Box(
+            modifier = Modifier.padding(10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -514,18 +678,229 @@ private fun AndroidWebViewContainer(
             )
         }
     }
-
     DisposableEffect(tabSession, hostContainer) {
         tabSession.attachToHost(hostContainer)
         onDispose {
             tabSession.detachFromHost()
         }
     }
-
     AndroidView(
         factory = { hostContainer },
         modifier = modifier,
     )
+}
+
+/**
+ * Host customView fullscreen. android.view.View & CustomViewCallback tetap tinggal di
+ * engine/webview; di sini hanya ViewGroup wadah (ADR-001) dan kontrol system bars.
+ * FLAG_SECURE dikelola MainActivity dan sengaja tidak disentuh. Orientasi TIDAK dikunci.
+ */
+@Composable
+private fun FullscreenVideoOverlay(
+    tabSession: WebTabSession,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current as? ComponentActivity
+    val composeView = LocalView.current
+    val hostContainer = remember(context, tabSession.tabId) {
+        FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(android.graphics.Color.BLACK)
+        }
+    }
+    DisposableEffect(tabSession, hostContainer, activity, composeView) {
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, composeView) }
+        controller?.setSystemBarsBehavior(
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE,
+        )
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        tabSession.attachFullscreenHost(hostContainer)
+        onDispose {
+            tabSession.detachFullscreenHost()
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        AndroidView(
+            factory = { hostContainer },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun FindInPageBarHost(
+    tabSession: WebTabSession,
+    snapshot: TabNavigationSnapshot,
+) {
+    val findState = snapshot.findInPageState ?: return
+    key(tabSession.tabId) {
+        FindInPageBar(
+            findState = findState,
+            isPrivateSession = snapshot.sessionType == SessionType.PRIVATE,
+            onQueryChanged = { tabSession.updateFindQuery(it) },
+            onFindNext = { tabSession.findNext(it) },
+            onClose = { tabSession.closeFindInPage() },
+        )
+    }
+}
+
+@Composable
+private fun FindInPageBar(
+    findState: FindInPageState,
+    isPrivateSession: Boolean,
+    onQueryChanged: (String) -> Unit,
+    onFindNext: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val textFieldState = rememberTextFieldState()
+    val focusRequester = remember { FocusRequester() }
+    val currentOnQueryChanged by rememberUpdatedState(onQueryChanged)
+    val currentOnFindNext by rememberUpdatedState(onFindNext)
+    val privateIme by rememberUpdatedState(isPrivateSession)
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }
+            .collect { latest -> currentOnQueryChanged(latest) }
+    }
+
+    val hasMatches = findState.numberOfMatches > 0
+    val countText = stringResource(
+        R.string.find_in_page_count_format,
+        findState.activeMatchNumber,
+        findState.numberOfMatches,
+    )
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 2.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_search),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (textFieldState.text.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.find_in_page_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                InterceptPlatformTextInput(
+                    interceptor = { request, nextHandler ->
+                        val wrapped = if (privateIme) {
+                            PlatformTextInputMethodRequest { outAttributes ->
+                                request.createInputConnection(outAttributes).also {
+                                    outAttributes.imeOptions =
+                                        outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                                }
+                            }
+                        } else {
+                            request
+                        }
+                        nextHandler.startInputMethod(wrapped)
+                    },
+                ) {
+                    BasicTextField(
+                        state = textFieldState,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Search,
+                            autoCorrectEnabled = false,
+                        ),
+                        onKeyboardAction = KeyboardActionHandler {
+                            currentOnFindNext(true)
+                        },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                    )
+                }
+            }
+            if (textFieldState.text.isNotEmpty()) {
+                IconButton(
+                    onClick = { textFieldState.clearText() },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.find_in_page_cd_clear_query),
+                    )
+                }
+            }
+            Text(
+                text = countText,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            IconButton(
+                onClick = { currentOnFindNext(false) },
+                enabled = hasMatches,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_keyboard_arrow_up),
+                    contentDescription = stringResource(R.string.find_in_page_cd_previous),
+                )
+            }
+            IconButton(
+                onClick = { currentOnFindNext(true) },
+                enabled = hasMatches,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_keyboard_arrow_down),
+                    contentDescription = stringResource(R.string.find_in_page_cd_next),
+                )
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.find_in_page_cd_close),
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -545,7 +920,6 @@ private fun StartPageContent(
     } else {
         stringResource(R.string.start_page_engine_unavailable)
     }
-
     Box(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -563,14 +937,12 @@ private fun StartPageContent(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(44.dp),
             )
-
             Text(
                 text = stringResource(R.string.start_page_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.semantics { heading() },
             )
-
             Text(
                 text = stringResource(
                     if (isPrivate) R.string.private_mode_start_tagline else R.string.start_page_tagline,
@@ -578,7 +950,6 @@ private fun StartPageContent(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
             if (isPrivate) {
                 if (isPrivateProfileIsolated) {
                     Surface(
@@ -651,9 +1022,7 @@ private fun StartPageContent(
                     }
                 }
             }
-
             Spacer(modifier = Modifier.height(8.dp))
-
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -684,7 +1053,6 @@ private fun StartPageContent(
                     )
                 }
             }
-
             Text(
                 text = engineSummary,
                 style = MaterialTheme.typography.bodySmall,
@@ -738,10 +1106,11 @@ private fun CompactBrowserToolbar(
     onOpenClearDataDialog: () -> Unit,
     onCopyUrl: () -> Unit,
     onShareUrl: () -> Unit,
+    onToggleDesktopMode: () -> Unit,
+    onStartFindInPage: () -> Unit,
 ) {
     val snapshot = uiState.tabSnapshot
     val verticalInsetSide = if (isTop) WindowInsetsSides.Top else WindowInsetsSides.Bottom
-
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
@@ -765,7 +1134,6 @@ private fun CompactBrowserToolbar(
                 onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                 modifier = Modifier.weight(1f),
             )
-
             if (!uiState.isOmniboxFocused) {
                 if (!snapshot.isOnStartPage) {
                     IconButton(
@@ -782,13 +1150,11 @@ private fun CompactBrowserToolbar(
                         )
                     }
                 }
-
                 TabCountToolbarButton(
                     tabCount = uiState.currentSegmentTabCount,
                     isPrivate = uiState.isPrivateModeActive,
                     onClick = onOpenTabSwitcher,
                 )
-
                 OverflowMenuAnchor(
                     uiState = uiState,
                     expanded = uiState.isOverflowMenuOpen,
@@ -806,6 +1172,8 @@ private fun CompactBrowserToolbar(
                     onOpenClearDataDialog = onOpenClearDataDialog,
                     onCopyUrl = onCopyUrl,
                     onShareUrl = onShareUrl,
+                    onToggleDesktopMode = onToggleDesktopMode,
+                    onStartFindInPage = onStartFindInPage,
                 )
             }
         }
@@ -833,6 +1201,8 @@ private fun WideTopBrowserToolbar(
     onOpenClearDataDialog: () -> Unit,
     onCopyUrl: () -> Unit,
     onShareUrl: () -> Unit,
+    onToggleDesktopMode: () -> Unit,
+    onStartFindInPage: () -> Unit,
 ) {
     val snapshot = uiState.tabSnapshot
     Surface(
@@ -862,7 +1232,6 @@ private fun WideTopBrowserToolbar(
                     contentDescription = stringResource(R.string.toolbar_cd_back),
                 )
             }
-
             IconButton(
                 onClick = onForwardClick,
                 enabled = !snapshot.isOnStartPage && snapshot.canGoForward,
@@ -873,7 +1242,6 @@ private fun WideTopBrowserToolbar(
                     contentDescription = stringResource(R.string.toolbar_cd_forward),
                 )
             }
-
             IconButton(
                 onClick = onReloadOrStop,
                 enabled = !snapshot.isOnStartPage,
@@ -888,7 +1256,6 @@ private fun WideTopBrowserToolbar(
                     ),
                 )
             }
-
             OmniboxBar(
                 uiState = uiState,
                 onFocusChanged = onOmniboxFocusChanged,
@@ -897,7 +1264,6 @@ private fun WideTopBrowserToolbar(
                 onOpenSiteInfoSheet = onOpenSiteInfoSheet,
                 modifier = Modifier.weight(1f),
             )
-
             IconButton(
                 onClick = onHomeClick,
                 enabled = !snapshot.isOnStartPage,
@@ -908,13 +1274,11 @@ private fun WideTopBrowserToolbar(
                     contentDescription = stringResource(R.string.toolbar_cd_home),
                 )
             }
-
             TabCountToolbarButton(
                 tabCount = uiState.currentSegmentTabCount,
                 isPrivate = uiState.isPrivateModeActive,
                 onClick = onOpenTabSwitcher,
             )
-
             OverflowMenuAnchor(
                 uiState = uiState,
                 expanded = uiState.isOverflowMenuOpen,
@@ -932,6 +1296,8 @@ private fun WideTopBrowserToolbar(
                 onOpenClearDataDialog = onOpenClearDataDialog,
                 onCopyUrl = onCopyUrl,
                 onShareUrl = onShareUrl,
+                onToggleDesktopMode = onToggleDesktopMode,
+                onStartFindInPage = onStartFindInPage,
             )
         }
     }
@@ -951,7 +1317,6 @@ private fun TabCountToolbarButton(
         MaterialTheme.colorScheme.onSurface
     }
     val tabCd = stringResource(R.string.toolbar_cd_tabs, safeCount)
-
     IconButton(
         onClick = onClick,
         modifier = Modifier
@@ -990,13 +1355,11 @@ private fun OmniboxBar(
     val snapshot = uiState.tabSnapshot
     val focusManager = LocalFocusManager.current
     val isPrivateSession by rememberUpdatedState(snapshot.sessionType == SessionType.PRIVATE)
-
     LaunchedEffect(uiState.isOmniboxFocused) {
         if (!uiState.isOmniboxFocused) {
             focusManager.clearFocus(force = true)
         }
     }
-
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(28.dp),
@@ -1014,24 +1377,20 @@ private fun OmniboxBar(
             val focusRequester = remember { FocusRequester() }
             val textFieldState = rememberTextFieldState(initialText = uiState.omniboxText)
             var hasAcquiredFocus by remember { mutableStateOf(false) }
-
             LaunchedEffect(Unit) {
                 textFieldState.setTextAndPlaceCursorAtEnd(uiState.omniboxText)
                 focusRequester.requestFocus()
             }
-
             LaunchedEffect(textFieldState) {
                 snapshotFlow { textFieldState.text.toString() }
                     .collect { latestText ->
                         onTextChanged(latestText)
                     }
             }
-
             val submitCurrentInput = {
                 onTextChanged(textFieldState.text.toString())
                 onSubmit()
             }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1096,7 +1455,6 @@ private fun OmniboxBar(
                         )
                     }
                 }
-
                 if (textFieldState.text.isNotEmpty()) {
                     IconButton(
                         onClick = {
@@ -1111,7 +1469,6 @@ private fun OmniboxBar(
                         )
                     }
                 }
-
                 IconButton(
                     onClick = submitCurrentInput,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -1133,13 +1490,11 @@ private fun OmniboxBar(
             val hasExtraUrlWarning = !snapshot.isOnStartPage && shouldShowUrlWarningBanner(snapshot.urlWarnings)
             val blockedCount = snapshot.shieldStats.blockedCount
             val showShieldCounter = !snapshot.isOnStartPage && snapshot.isShieldActiveForSite && blockedCount > 0
-
             val siteInfoButtonCd = if (showShieldCounter) {
                 "$securityCd — ${stringResource(R.string.omnibox_shield_counter_cd, blockedCount)}"
             } else {
                 "$securityCd — ${stringResource(R.string.omnibox_cd_site_info)}"
             }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1167,7 +1522,6 @@ private fun OmniboxBar(
                             },
                             modifier = Modifier.size(18.dp),
                         )
-
                         if (showShieldCounter) {
                             val counterText = if (blockedCount > 99) "99+" else blockedCount.toString()
                             Surface(
@@ -1185,7 +1539,6 @@ private fun OmniboxBar(
                             }
                         }
                     }
-
                     Box(
                         modifier = Modifier
                             .width(1.dp)
@@ -1205,13 +1558,11 @@ private fun OmniboxBar(
                         )
                     }
                 }
-
                 val displayText = if (snapshot.isOnStartPage) {
                     stringResource(R.string.omnibox_hint)
                 } else {
                     snapshot.displayHost.ifBlank { snapshot.currentUrl }
                 }
-
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -1244,7 +1595,6 @@ private fun OmniboxBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-
                     if (isPrivateSession && !snapshot.isOnStartPage) {
                         Icon(
                             painter = painterResource(R.drawable.ic_incognito),
@@ -1253,7 +1603,6 @@ private fun OmniboxBar(
                             modifier = Modifier.size(16.dp),
                         )
                     }
-
                     if (hasExtraUrlWarning) {
                         Icon(
                             painter = painterResource(R.drawable.ic_warning),
@@ -1286,13 +1635,20 @@ private fun OverflowMenuAnchor(
     onOpenClearDataDialog: () -> Unit,
     onCopyUrl: () -> Unit,
     onShareUrl: () -> Unit,
+    onToggleDesktopMode: () -> Unit,
+    onStartFindInPage: () -> Unit,
 ) {
     val snapshot = uiState.tabSnapshot
     val privateTabCount = uiState.tabManagerSnapshot.privateTabCount
     val stripTracking = uiState.userPreferences.stripTrackingParamsOnShare
     val hasValidWebUrl = !snapshot.isOnStartPage &&
         (snapshot.currentUrl.startsWith("https://") || snapshot.currentUrl.startsWith("http://"))
-
+    val canUseFindInPage = !snapshot.isOnStartPage &&
+        !snapshot.isFullscreen &&
+        !snapshot.isRendererDead &&
+        snapshot.pendingSslError == null &&
+        snapshot.pendingHttpWarning == null &&
+        snapshot.loadError == null
     Box {
         IconButton(
             onClick = { onExpandedChange(true) },
@@ -1303,7 +1659,6 @@ private fun OverflowMenuAnchor(
                 contentDescription = stringResource(R.string.toolbar_cd_menu),
             )
         }
-
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { onExpandedChange(false) },
@@ -1334,7 +1689,6 @@ private fun OverflowMenuAnchor(
                     onCreateNewTab(SessionType.PRIVATE)
                 },
             )
-
             if (privateTabCount > 0) {
                 DropdownMenuItem(
                     text = {
@@ -1356,9 +1710,7 @@ private fun OverflowMenuAnchor(
                     },
                 )
             }
-
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             if (showNavigationItems) {
                 DropdownMenuItem(
                     text = { Text(text = stringResource(R.string.menu_back)) },
@@ -1404,7 +1756,55 @@ private fun OverflowMenuAnchor(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(
+                            if (snapshot.isDesktopMode) {
+                                R.string.menu_desktop_mode_on
+                            } else {
+                                R.string.menu_desktop_mode_off
+                            },
+                        ),
+                        color = if (snapshot.isDesktopMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_desktop),
+                        contentDescription = null,
+                        tint = if (snapshot.isDesktopMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                },
+                enabled = !snapshot.isOnStartPage,
+                onClick = {
+                    onExpandedChange(false)
+                    onToggleDesktopMode()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.menu_find_in_page)) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = null,
+                    )
+                },
+                enabled = canUseFindInPage,
+                onClick = {
+                    onExpandedChange(false)
+                    onStartFindInPage()
+                },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             DropdownMenuItem(
                 text = {
                     Text(
@@ -1502,9 +1902,7 @@ private fun OverflowMenuAnchor(
                     onShareUrl()
                 },
             )
-
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             DropdownMenuItem(
                 text = { Text(text = stringResource(R.string.menu_clear_data)) },
                 leadingIcon = {
@@ -1541,11 +1939,14 @@ private fun BlockedNoticeBanner(
     onDismiss: () -> Unit,
 ) {
     val semantic = KestrelThemeDefaults.semanticColors
+    val titleRes = when (notice) {
+        is BlockedNotice.SchemeBlocked -> R.string.blocked_scheme_title
+        is BlockedNotice.MalformedRejected -> R.string.blocked_malformed_title
+    }
     val message = when (notice) {
         is BlockedNotice.SchemeBlocked -> stringResource(R.string.blocked_scheme_desc, notice.scheme)
         is BlockedNotice.MalformedRejected -> stringResource(R.string.blocked_malformed_desc)
     }
-
     Surface(
         color = semantic.dangerContainer,
         contentColor = semantic.onDangerContainer,
@@ -1566,7 +1967,7 @@ private fun BlockedNoticeBanner(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.blocked_scheme_title),
+                    text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
@@ -1595,7 +1996,6 @@ private fun UrlWarningBanner(warnings: UrlWarnings) {
     } else {
         stringResource(R.string.omnibox_url_warning_suspicious)
     }
-
     Surface(
         color = semantic.warningContainer,
         contentColor = semantic.onWarningContainer,

@@ -5,13 +5,16 @@ import android.content.MutableContextWrapper
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import app.kestrel.browser.core.log.KestrelLog
 import app.kestrel.browser.core.model.BlockedSchemeReason
 import app.kestrel.browser.core.model.ConnectionSecurityState
 import app.kestrel.browser.core.model.EngineLoadError
+import app.kestrel.browser.core.model.FindInPageState
 import app.kestrel.browser.core.model.InsecureHttpReason
 import app.kestrel.browser.core.model.MalformedUrlReason
 import app.kestrel.browser.core.model.NavigationPolicyDecision
@@ -42,11 +45,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Implementasi WebTabSession berbasis Android System WebView + Kestrel Shield + Persistensi Fase 4:
+ * Implementasi WebTabSession berbasis Android System WebView + Kestrel Shield + Persistensi Fase 4
+ * + Fitur ringan Fase 5A-1 (Desktop Mode per-tab, Find in Page, Fullscreen Video):
  * - Memakai search engine & preferensi aktif secara live tanpa perlu restart.
  * - Mencatat riwayat kunjungan & pengecualian Shield persisten HANYA untuk SessionType.NORMAL
  *   (double-guard di atas guard BrowserDataRepository).
  * - clearInMemoryWebStateForNormal() bersifat NO-OP ketat untuk SessionType.PRIVATE.
+ * - Desktop Mode, Find in Page, dan Fullscreen Video murni RAM per-tab; tidak pernah dipersistensi.
+ * - android.view.View & CustomViewCallback TIDAK PERNAH keluar dari package engine/webview.
  */
 class WebViewTabSession(
     applicationContext: Context,
@@ -61,7 +67,6 @@ class WebViewTabSession(
     private val onNormalSiteShieldChanged: ((host: String, paused: Boolean) -> Unit)? = null,
     private val onOpenNewTabRequested: ((url: String, sessionType: SessionType) -> Unit)? = null,
 ) : WebTabSession {
-
     private val appContext = applicationContext.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -96,6 +101,13 @@ class WebViewTabSession(
     private var hostContainer: ViewGroup? = null
     private var hasRegisteredPrivateWebView = false
     private var currentIsProfileIsolated = initialProfileIsolated
+    private var webViewIdentity: WebViewIdentity? = null
+    private var isDesktopModeEnabled = false
+
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var fullscreenHost: ViewGroup? = null
+    private var fullscreenCallbackInvoked = false
 
     @Volatile
     private var isDestroyed = false
@@ -105,9 +117,28 @@ class WebViewTabSession(
     private var lastTargetUrl: String? = null
     private var pendingSslFailingUrl: String? = null
     private var savedNormalWebViewState: Bundle? = null
-
     private var isPageCommittedInCurrentLoad = false
     private var lastRecordedHistoryUrl: String? = null
+
+    private val findResultListener = object : WebView.FindListener {
+        override fun onFindResultReceived(
+            activeMatchOrdinal: Int,
+            numberOfMatches: Int,
+            isDoneCounting: Boolean,
+        ) {
+            if (isDestroyed) return
+            _state.update { current ->
+                val existing = current.findInPageState ?: return@update current
+                current.copy(
+                    findInPageState = existing.copy(
+                        activeMatchNumber = if (numberOfMatches > 0) activeMatchOrdinal + 1 else 0,
+                        numberOfMatches = numberOfMatches,
+                        isDoneCounting = isDoneCounting,
+                    ),
+                )
+            }
+        }
+    }
 
     private val clientCallbacks = object : KestrelWebViewClient.Callbacks {
         override fun onNavigationLoadingStarted(
@@ -117,6 +148,7 @@ class WebViewTabSession(
             warnings: UrlWarnings,
         ) {
             if (isDestroyed) return
+            closeFindInPageInternal()
             isPageCommittedInCurrentLoad = false
             lastRecordedHistoryUrl = null
             val shieldActive = computeShieldActiveForUrl(url)
@@ -155,7 +187,6 @@ class WebViewTabSession(
             val hasBlockingInterstitial = snapshotBeforeUpdate.pendingSslError != null ||
                 snapshotBeforeUpdate.pendingHttpWarning != null ||
                 snapshotBeforeUpdate.loadError != null
-
             var shouldRecordVisit = false
             val titleForHistory = snapshotBeforeUpdate.title
             if (!hasBlockingInterstitial) {
@@ -167,7 +198,6 @@ class WebViewTabSession(
                     lastRecordedHistoryUrl = url
                 }
             }
-
             _state.update { current ->
                 if (current.pendingSslError != null ||
                     current.pendingHttpWarning != null ||
@@ -194,7 +224,6 @@ class WebViewTabSession(
                     )
                 }
             }
-
             if (shouldRecordVisit) {
                 onPageVisitedForHistory?.invoke(sessionType, url, titleForHistory)
             }
@@ -252,6 +281,7 @@ class WebViewTabSession(
         ) {
             if (isDestroyed) return
             chromeClient.denyAndClearAllPendingPermissions()
+            closeFindInPageInternal()
             isPageCommittedInCurrentLoad = false
             lastRecordedHistoryUrl = null
             lastTargetUrl = httpUrl
@@ -283,6 +313,7 @@ class WebViewTabSession(
         ) {
             if (isDestroyed) return
             chromeClient.denyAndClearAllPendingPermissions()
+            closeFindInPageInternal()
             isPageCommittedInCurrentLoad = false
             lastRecordedHistoryUrl = null
             pendingSslFailingUrl = failingHttpsUrl
@@ -363,6 +394,7 @@ class WebViewTabSession(
         ) {
             if (isDestroyed) return
             chromeClient.denyAndClearAllPendingPermissions()
+            closeFindInPageInternal()
             isPageCommittedInCurrentLoad = false
             if (failingUrl != null) {
                 lastTargetUrl = failingUrl
@@ -389,6 +421,7 @@ class WebViewTabSession(
         override fun onSafeBrowsingBlocked(failingUrl: String?, displayHost: String) {
             if (isDestroyed) return
             chromeClient.denyAndClearAllPendingPermissions()
+            closeFindInPageInternal()
             isPageCommittedInCurrentLoad = false
             _state.update { current ->
                 current.copy(
@@ -467,7 +500,6 @@ class WebViewTabSession(
             if (isDestroyed) return
             val snapshotBeforeUpdate = _state.value
             if (snapshotBeforeUpdate.isOnStartPage) return
-
             val spaCommittedUrl: String? = if (isPageCommittedInCurrentLoad &&
                 sessionType == SessionType.NORMAL &&
                 snapshotBeforeUpdate.pendingSslError == null &&
@@ -482,11 +514,9 @@ class WebViewTabSession(
             } else {
                 null
             }
-
             _state.update { current ->
                 if (current.isOnStartPage) current else current.copy(title = title)
             }
-
             spaCommittedUrl?.let { url ->
                 onPageVisitedForHistory?.invoke(sessionType, url, title)
             }
@@ -495,6 +525,23 @@ class WebViewTabSession(
         override fun onPermissionPromptChanged(prompt: PermissionPrompt?) {
             if (isDestroyed) return
             _state.update { it.copy(pendingPermission = prompt) }
+        }
+
+        override fun onShowFullscreenView(view: View, callback: WebChromeClient.CustomViewCallback) {
+            if (isDestroyed) {
+                try {
+                    callback.onCustomViewHidden()
+                } catch (t: Throwable) {
+                    KestrelLog.w(TAG, t) { "Failed dismissing fullscreen request on destroyed tab" }
+                }
+                return
+            }
+            showFullscreenInternal(view, callback)
+        }
+
+        override fun onHideFullscreenView() {
+            if (isDestroyed) return
+            exitFullscreenInternal()
         }
     }
 
@@ -575,7 +622,6 @@ class WebViewTabSession(
             return false
         }
         if (isDestroyed) return false
-
         val current = _state.value
         if (current.pendingSslError != null) {
             cancelSslErrorInternal()
@@ -585,7 +631,6 @@ class WebViewTabSession(
             cancelInsecureHttpInternal()
             return true
         }
-
         val wv = webView
         if (!current.isOnStartPage && wv != null && wv.canGoBack()) {
             chromeClient.denyAndClearAllPendingPermissions()
@@ -608,7 +653,6 @@ class WebViewTabSession(
             return false
         }
         if (isDestroyed) return false
-
         val wv = webView ?: return false
         if (!_state.value.isOnStartPage && wv.canGoForward()) {
             chromeClient.denyAndClearAllPendingPermissions()
@@ -638,7 +682,6 @@ class WebViewTabSession(
             if (current.isOnStartPage) return@runOnMain
             val url = current.currentUrl.takeIf { it.isNotBlank() } ?: lastTargetUrl ?: return@runOnMain
             val host = UrlClassifier.parseUrlInfo(url)?.host ?: return@runOnMain
-
             val paused = !enabled
             shieldEngine.setSiteAllowlisted(
                 sessionType = sessionType,
@@ -712,10 +755,8 @@ class WebViewTabSession(
             if (isDestroyed) return@runOnMain
             val challenge = _state.value.pendingSslError ?: return@runOnMain
             val targetUrl = pendingSslFailingUrl ?: lastTargetUrl ?: return@runOnMain
-
             val granted = policyEngine.sslTrustPolicy.grantSessionBypass(sessionType, challenge.hostPortKey)
             if (!granted) return@runOnMain
-
             pendingSslFailingUrl = null
             _state.update {
                 it.copy(
@@ -739,10 +780,8 @@ class WebViewTabSession(
             if (isDestroyed) return@runOnMain
             val challenge = _state.value.pendingHttpWarning ?: return@runOnMain
             val hostPortKey = UrlSanitizer.extractHostPortKey(challenge.httpUrl) ?: return@runOnMain
-
             val allowed = policyEngine.allowHttpForSession(sessionType, hostPortKey)
             if (!allowed) return@runOnMain
-
             _state.update {
                 it.copy(
                     pendingHttpWarning = null,
@@ -787,21 +826,135 @@ class WebViewTabSession(
         }
     }
 
+    override fun setDesktopMode(enabled: Boolean) {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            if (isDesktopModeEnabled == enabled) return@runOnMain
+            isDesktopModeEnabled = enabled
+            _state.update { it.copy(isDesktopMode = enabled) }
+            val wv = webView
+            val identity = webViewIdentity
+            if (wv != null && identity != null) {
+                WebViewFactory.applyDesktopMode(wv, identity, enabled)
+            }
+            if (!_state.value.isOnStartPage) {
+                // Muat ulang dengan header eksplisit agar Sec-GPC: 1 tetap terkirim bila Shield aktif.
+                reloadInternal(sendGpcHeaders = true)
+            }
+        }
+    }
+
+    override fun startFindInPage() {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            val current = _state.value
+            if (current.isOnStartPage || current.isFullscreen || current.isRendererDead) return@runOnMain
+            if (current.pendingSslError != null ||
+                current.pendingHttpWarning != null ||
+                current.loadError != null
+            ) {
+                return@runOnMain
+            }
+            if (current.findInPageState != null) return@runOnMain
+            _state.update { it.copy(findInPageState = FindInPageState()) }
+        }
+    }
+
+    override fun updateFindQuery(rawQuery: String) {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            if (_state.value.findInPageState == null) return@runOnMain
+            val sanitized = sanitizeFindQuery(rawQuery)
+            _state.update { current ->
+                val existing = current.findInPageState ?: return@update current
+                current.copy(
+                    findInPageState = existing.copy(
+                        query = sanitized,
+                        activeMatchNumber = 0,
+                        numberOfMatches = 0,
+                        isDoneCounting = false,
+                    ),
+                )
+            }
+            val wv = webView ?: return@runOnMain
+            try {
+                if (sanitized.isBlank()) {
+                    wv.clearMatches()
+                } else {
+                    wv.findAllAsync(sanitized)
+                }
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed running find-in-page query" }
+            }
+        }
+    }
+
+    override fun findNext(forward: Boolean) {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            val findState = _state.value.findInPageState ?: return@runOnMain
+            if (findState.query.isBlank() || findState.numberOfMatches <= 0) return@runOnMain
+            try {
+                webView?.findNext(forward)
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed navigating find-in-page match" }
+            }
+        }
+    }
+
+    override fun closeFindInPage() {
+        runOnMain {
+            closeFindInPageInternal()
+        }
+    }
+
+    override fun isContentAtTop(): Boolean {
+        if (!isMainThread()) return false
+        if (isDestroyed) return false
+        val wv = webView ?: return false
+        return try {
+            wv.scrollY == 0 && !wv.canScrollVertically(-1)
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    override fun exitFullscreen() {
+        runOnMain {
+            exitFullscreenInternal()
+        }
+    }
+
+    override fun attachFullscreenHost(container: ViewGroup) {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            fullscreenHost = container
+            mountFullscreenViewInternal()
+        }
+    }
+
+    override fun detachFullscreenHost() {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            fullscreenHost?.removeAllViews()
+            fullscreenHost = null
+            // Lepas fullscreen sepenuhnya agar customView tidak membocorkan Activity lama.
+            exitFullscreenInternal()
+        }
+    }
+
     override fun attachToHost(container: ViewGroup) {
         runOnMain {
             if (isDestroyed) return@runOnMain
             hostContainer = container
             isAttached = true
-
             if (_lifecycleState == TabLifecycleState.DISCARDED) {
                 restoreIfDiscardedInternal()
             }
-
             val current = _state.value
             if (webView == null && !current.isOnStartPage && !current.isRendererDead) {
                 ensureWebView()
             }
-
             webView?.let { wv ->
                 contextWrapper?.baseContext = container.context
                 if (wv.parent !== container) {
@@ -840,6 +993,8 @@ class WebViewTabSession(
             if (isDestroyed) return@runOnMain
             isResumed = false
             chromeClient.denyAndClearAllPendingPermissions()
+            closeFindInPageInternal()
+            exitFullscreenInternal()
             webView?.onPause()
             if (_lifecycleState != TabLifecycleState.DISCARDED) {
                 _lifecycleState = TabLifecycleState.WARM
@@ -870,7 +1025,6 @@ class WebViewTabSession(
             chromeClient.denyAndClearAllPendingPermissions()
             webViewClient.clearPendingStateForStartPage()
             isPageCommittedInCurrentLoad = false
-
             val wv = webView
             val currentSnapshot = _state.value
             if (sessionType == SessionType.NORMAL &&
@@ -889,7 +1043,6 @@ class WebViewTabSession(
             } else {
                 savedNormalWebViewState = null
             }
-
             teardownWebViewInstance()
             _lifecycleState = TabLifecycleState.DISCARDED
             _state.update {
@@ -922,30 +1075,28 @@ class WebViewTabSession(
             webViewClient.clearPendingStateForStartPage()
             teardownWebViewInstance()
             hostContainer = null
+            fullscreenHost = null
+            isDesktopModeEnabled = false
         }
     }
 
-    private fun reloadInternal() {
+    private fun reloadInternal(sendGpcHeaders: Boolean = false) {
         if (isDestroyed) return
         if (_lifecycleState == TabLifecycleState.DISCARDED) {
             restoreIfDiscardedInternal()
             return
         }
-
         val current = _state.value
         if (current.isOnStartPage) return
         if (current.isRendererDead) {
             recoverFromRendererCrashInternal()
             return
         }
-
         val target = lastTargetUrl ?: current.currentUrl.takeIf { it.isNotBlank() } ?: return
-
         if (current.pendingSslError != null || current.pendingHttpWarning != null || current.loadError != null) {
             loadUrlDirectInternal(target)
             return
         }
-
         isPageCommittedInCurrentLoad = false
         lastRecordedHistoryUrl = null
         chromeClient.denyAndClearAllPendingPermissions()
@@ -959,25 +1110,25 @@ class WebViewTabSession(
                 isShieldActiveForSite = computeShieldActiveForUrl(target),
             )
         }
-        webView?.reload()
+        if (sendGpcHeaders) {
+            loadUrlWithOptionalHeaders(webView, target)
+        } else {
+            webView?.reload()
+        }
     }
 
     private fun restoreIfDiscardedInternal() {
         if (isDestroyed || _lifecycleState != TabLifecycleState.DISCARDED) return
-
         val nextState = if (isResumed) TabLifecycleState.ACTIVE else TabLifecycleState.WARM
         _lifecycleState = nextState
         _state.update { it.copy(lifecycleState = nextState) }
-
         val currentSnapshot = _state.value
         if (currentSnapshot.isOnStartPage) {
             savedNormalWebViewState = null
             return
         }
-
         val bundle = savedNormalWebViewState
         savedNormalWebViewState = null
-
         if (sessionType == SessionType.NORMAL &&
             bundle != null &&
             currentSnapshot.pendingSslError == null &&
@@ -1010,7 +1161,6 @@ class WebViewTabSession(
                 return
             }
         }
-
         val fallbackUrl = lastTargetUrl ?: currentSnapshot.currentUrl.takeIf { it.isNotBlank() }
         if (fallbackUrl != null && UrlSanitizer.sanitizeIncomingExternalUrl(fallbackUrl) != null) {
             loadUrlDirectInternal(fallbackUrl)
@@ -1022,15 +1172,15 @@ class WebViewTabSession(
     private fun loadUrlDirectInternal(url: String) {
         if (isDestroyed) return
         chromeClient.denyAndClearAllPendingPermissions()
+        closeFindInPageInternal()
+        exitFullscreenInternal()
         pendingSslFailingUrl = null
         savedNormalWebViewState = null
         isPageCommittedInCurrentLoad = false
         lastRecordedHistoryUrl = null
-
         if (_lifecycleState == TabLifecycleState.DISCARDED) {
             _lifecycleState = if (isResumed) TabLifecycleState.ACTIVE else TabLifecycleState.WARM
         }
-
         when (val decision = policyEngine.evaluateTopLevelNavigation(sessionType, url)) {
             NavigationPolicyDecision.OpenInternalStartPage -> goToStartPageInternal()
             is NavigationPolicyDecision.AllowWebNavigation -> {
@@ -1038,7 +1188,6 @@ class WebViewTabSession(
                     teardownWebViewInstance()
                     _state.update { it.copy(isRendererDead = false) }
                 }
-
                 val wv = ensureWebView()
                 val targetUrl = decision.url
                 lastTargetUrl = targetUrl
@@ -1046,7 +1195,6 @@ class WebViewTabSession(
                     targetUrl = targetUrl,
                     originalHttpUrl = decision.originalHttpUrl,
                 )
-
                 val parsed = UrlClassifier.parseUrlInfo(targetUrl)
                 val previewSecurity = when {
                     parsed == null -> ConnectionSecurityState.NEUTRAL_START_PAGE
@@ -1060,7 +1208,6 @@ class WebViewTabSession(
                     }
                     else -> ConnectionSecurityState.INSECURE_HTTP
                 }
-
                 _state.update { current ->
                     current.copy(
                         lifecycleState = _lifecycleState,
@@ -1081,7 +1228,6 @@ class WebViewTabSession(
                         isRendererDead = false,
                     )
                 }
-
                 if (isAttached && isResumed) {
                     wv.onResume()
                 }
@@ -1148,6 +1294,8 @@ class WebViewTabSession(
         if (isDestroyed) return
         chromeClient.denyAndClearAllPendingPermissions()
         webViewClient.clearPendingStateForStartPage()
+        closeFindInPageInternal()
+        exitFullscreenInternal()
         resetShieldStatsInternal()
         isPageCommittedInCurrentLoad = false
         lastRecordedHistoryUrl = null
@@ -1169,6 +1317,7 @@ class WebViewTabSession(
                 canGoForward = false,
                 securityState = ConnectionSecurityState.NEUTRAL_START_PAGE,
                 isShieldActiveForSite = shieldEngine.isEnabledGlobally,
+                isDesktopMode = isDesktopModeEnabled,
             )
         }
     }
@@ -1202,7 +1351,6 @@ class WebViewTabSession(
         savedNormalWebViewState = null
         teardownWebViewInstance()
         _state.update { it.copy(isRendererDead = false, loadError = null) }
-
         val target = lastTargetUrl
         if (target != null && UrlSanitizer.sanitizeIncomingExternalUrl(target) != null) {
             loadUrlDirectInternal(target)
@@ -1213,7 +1361,6 @@ class WebViewTabSession(
 
     private fun ensureWebView(): WebView {
         webView?.let { return it }
-
         val prefs = preferencesProvider()
         val created = WebViewFactory.createHardenedWebView(
             applicationContext = appContext,
@@ -1225,14 +1372,18 @@ class WebViewTabSession(
             injectGpcScript = true,
         )
         currentIsProfileIsolated = created.isProfileIsolated
+        webViewIdentity = created.identity
         if (created.isProfileIsolated && sessionType == SessionType.PRIVATE) {
             hasRegisteredPrivateWebView = true
         }
-
         val wv = created.webView
         wv.webViewClient = webViewClient
         wv.webChromeClient = chromeClient
-
+        wv.setFindListener(findResultListener)
+        if (isDesktopModeEnabled) {
+            // Terapkan ulang Desktop Mode setelah restore DISCARDED -> WARM/ACTIVE.
+            WebViewFactory.applyDesktopMode(wv, created.identity, true)
+        }
         val container = hostContainer
         if (isAttached && container != null) {
             created.contextWrapper.baseContext = container.context
@@ -1244,20 +1395,27 @@ class WebViewTabSession(
                 ),
             )
         }
-
         webView = wv
         contextWrapper = created.contextWrapper
-        _state.update { it.copy(isPrivateProfileIsolated = created.isProfileIsolated) }
+        _state.update {
+            it.copy(
+                isPrivateProfileIsolated = created.isProfileIsolated,
+                isDesktopMode = isDesktopModeEnabled,
+            )
+        }
         return wv
     }
 
     private fun teardownWebViewInstance() {
+        exitFullscreenInternal()
+        closeFindInPageInternal()
         val wv = webView
         if (wv == null) {
             if (hasRegisteredPrivateWebView) {
                 hasRegisteredPrivateWebView = false
                 profileManager.onPrivateWebViewDestroyed()
             }
+            webViewIdentity = null
             return
         }
         webView = null
@@ -1265,6 +1423,7 @@ class WebViewTabSession(
             wv.stopLoading()
             wv.onPause()
             (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.setFindListener(null)
             wv.webChromeClient = null
             wv.webViewClient = WebViewClient()
             if (sessionType == SessionType.PRIVATE) {
@@ -1278,11 +1437,92 @@ class WebViewTabSession(
         } finally {
             contextWrapper?.baseContext = appContext
             contextWrapper = null
+            webViewIdentity = null
             if (hasRegisteredPrivateWebView) {
                 hasRegisteredPrivateWebView = false
                 profileManager.onPrivateWebViewDestroyed()
             }
         }
+    }
+
+    private fun showFullscreenInternal(view: View, callback: WebChromeClient.CustomViewCallback) {
+        // Tutup sesi fullscreen sebelumnya (bila ada) tepat satu kali sebelum memasang yang baru.
+        exitFullscreenInternal()
+        closeFindInPageInternal()
+        chromeClient.denyAndClearAllPendingPermissions()
+        fullscreenView = view
+        fullscreenCallback = callback
+        fullscreenCallbackInvoked = false
+        _state.update { it.copy(isFullscreen = true) }
+        mountFullscreenViewInternal()
+    }
+
+    private fun mountFullscreenViewInternal() {
+        val view = fullscreenView ?: return
+        val host = fullscreenHost ?: return
+        val parent = view.parent
+        if (parent === host) return
+        // Wajib lepas dari parent lama agar tidak IllegalStateException: child already has a parent.
+        (parent as? ViewGroup)?.removeView(view)
+        try {
+            host.addView(
+                view,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed attaching fullscreen custom view" }
+            exitFullscreenInternal()
+        }
+    }
+
+    private fun exitFullscreenInternal() {
+        val view = fullscreenView
+        val callback = fullscreenCallback
+        fullscreenView = null
+        fullscreenCallback = null
+        if (view != null) {
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+        fullscreenHost?.removeAllViews()
+        if (callback != null && !fullscreenCallbackInvoked) {
+            fullscreenCallbackInvoked = true
+            try {
+                callback.onCustomViewHidden()
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed notifying CustomViewCallback" }
+            }
+        }
+        fullscreenCallbackInvoked = false
+        if (_state.value.isFullscreen) {
+            _state.update { it.copy(isFullscreen = false) }
+        }
+    }
+
+    private fun closeFindInPageInternal() {
+        if (_state.value.findInPageState == null) return
+        try {
+            webView?.clearMatches()
+        } catch (t: Throwable) {
+            KestrelLog.w(TAG, t) { "Failed clearing find-in-page matches" }
+        }
+        _state.update { it.copy(findInPageState = null) }
+    }
+
+    private fun sanitizeFindQuery(raw: String): String {
+        val builder = StringBuilder(raw.length.coerceAtMost(FindInPageState.MAX_QUERY_LENGTH))
+        for (ch in raw) {
+            if (builder.length >= FindInPageState.MAX_QUERY_LENGTH) break
+            if (ch == '\n' || ch == '\r' || ch == '\t') {
+                builder.append(' ')
+                continue
+            }
+            if (UrlSanitizer.isControlOrBiDiSpoofingChar(ch)) continue
+            builder.append(ch)
+        }
+        return builder.toString()
     }
 
     private fun loadUrlWithOptionalHeaders(wv: WebView?, targetUrl: String) {

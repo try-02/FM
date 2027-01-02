@@ -39,6 +39,7 @@ object WebViewCapability {
             webViewNavigate = false,
             documentStartScript = isFeatureSupportedSafe(WebViewFeature.DOCUMENT_START_SCRIPT),
             httpCacheQuota = multiProfileSupported && isFeatureSupportedSafe(WebViewFeature.HTTP_CACHE_MANAGER),
+            userAgentMetadata = isFeatureSupportedSafe(WebViewFeature.USER_AGENT_METADATA),
             downloadFaviconsToggle = isFeatureSupportedSafe(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED),
             startupWebView = webViewPackage != null,
         )

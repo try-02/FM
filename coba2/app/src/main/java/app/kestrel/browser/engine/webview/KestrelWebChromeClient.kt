@@ -3,6 +3,7 @@ package app.kestrel.browser.engine.webview
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.view.View
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -34,6 +35,10 @@ class KestrelWebChromeClient(
         fun onProgressChanged(progress: Int)
         fun onTitleReceived(title: String)
         fun onPermissionPromptChanged(prompt: PermissionPrompt?)
+
+        fun onShowFullscreenView(view: View, callback: WebChromeClient.CustomViewCallback)
+
+        fun onHideFullscreenView()
     }
 
     private sealed interface PendingPermissionEntry {
@@ -269,6 +274,34 @@ class KestrelWebChromeClient(
 
         // Selalu kembalikan false agar tidak pernah membuat child WebView yatim.
         return false
+    }
+
+    override fun onShowCustomView(view: View?, callback: WebChromeClient.CustomViewCallback?) {
+        if (view == null || callback == null) {
+            KestrelLog.d(TAG) { "Ignored fullscreen request without view or callback" }
+            if (callback != null) {
+                try {
+                    callback.onCustomViewHidden()
+                } catch (t: Throwable) {
+                    KestrelLog.w(TAG, t) { "Failed dismissing invalid fullscreen request" }
+                }
+            }
+            return
+        }
+        if (!isSessionAttachedAndActive()) {
+            KestrelLog.d(TAG) { "Denied fullscreen video while tab inactive" }
+            try {
+                callback.onCustomViewHidden()
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed dismissing inactive fullscreen request" }
+            }
+            return
+        }
+        callbacks.onShowFullscreenView(view, callback)
+    }
+
+    override fun onHideCustomView() {
+        callbacks.onHideFullscreenView()
     }
 
     override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {

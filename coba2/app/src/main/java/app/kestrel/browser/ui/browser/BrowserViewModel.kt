@@ -80,6 +80,8 @@ data class BrowserUiState(
             isTabSwitcherOpen ||
             isOverflowMenuOpen ||
             isSiteInfoSheetOpen ||
+            tabSnapshot.isFullscreen ||
+            tabSnapshot.findInPageState != null ||
             tabSnapshot.pendingExternalApp != null ||
             tabSnapshot.pendingPermission != null ||
             tabSnapshot.blockedNotice != null ||
@@ -197,13 +199,17 @@ class BrowserViewModel(
                 ""
             } else {
                 current.tabSnapshot.currentUrl
-            }
-            current.copy(
+                }
+                current.copy(
                 isOmniboxFocused = focused,
                 omniboxText = updatedText,
                 isOverflowMenuOpen = false,
                 isSiteInfoSheetOpen = if (focused) false else current.isSiteInfoSheetOpen,
-            )
+                )
+            }
+        if (focused) {
+            // Hanya satu kolom teks aktif: tutup Find in Page saat Omnibox mengambil fokus.
+            activeTabSession.closeFindInPage()
         }
     }
 
@@ -585,9 +591,11 @@ class BrowserViewModel(
     }
 
     /**
-     * Prioritas Back sesuai UI_UX_DESIGN.md §6 + Fase 4:
-     * ClearDataDialog -> Settings -> Library -> TabSwitcher -> OverflowMenu -> SiteInfoSheet ->
-     * ExternalApp -> Permission -> BlockedBanner -> Omnibox -> WebView goBack -> StartPage -> false (Exit).
+     * Prioritas Back (Fase 5A-1):
+     * 1 ClearDataDialog -> 2 Settings -> 3 Library -> 4 TabSwitcher -> 5 OverflowMenu ->
+     * 6 SiteInfoSheet -> 7 FullscreenVideo -> 8 ExternalApp -> 9 Permission ->
+     * 10 FindInPage -> 11 BlockedBanner -> 12 Omnibox -> 13 WebView goBack ->
+     * 14 StartPage -> 15 false (Predictive Back exit).
      */
     fun handleBackPressed(): Boolean {
         val current = _uiState.value
@@ -618,12 +626,20 @@ class BrowserViewModel(
             closeSiteInfoSheet()
             return true
         }
+        if (snapshot.isFullscreen) {
+            session.exitFullscreen()
+            return true
+        }
         if (snapshot.pendingExternalApp != null) {
             session.dismissExternalAppPrompt()
             return true
         }
         if (snapshot.pendingPermission != null) {
             session.resolvePermission(snapshot.pendingPermission.id, granted = false)
+            return true
+        }
+        if (snapshot.findInPageState != null) {
+            session.closeFindInPage()
             return true
         }
         if (snapshot.blockedNotice != null) {

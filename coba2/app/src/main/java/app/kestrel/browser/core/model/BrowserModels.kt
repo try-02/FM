@@ -57,6 +57,21 @@ enum class WebPermissionKind {
     LOCAL_NETWORK,
 }
 
+/**
+ * Status Find in Page per-tab. RAM saja, pure Kotlin (aman untuk unit test JVM).
+ * [activeMatchNumber] bersifat 1-based untuk tampilan; 0 berarti belum ada match aktif.
+ */
+data class FindInPageState(
+    val query: String = "",
+    val activeMatchNumber: Int = 0,
+    val numberOfMatches: Int = 0,
+    val isDoneCounting: Boolean = false,
+) {
+    companion object {
+        const val MAX_QUERY_LENGTH = 200
+    }
+}
+
 data class UrlWarnings(
     val hasUserInfo: Boolean = false,
     val isPunycodeOrNonAsciiHost: Boolean = false,
@@ -173,6 +188,7 @@ data class WebCapabilitySnapshot(
     val webViewNavigate: Boolean = false,
     val documentStartScript: Boolean = false,
     val httpCacheQuota: Boolean = false,
+    val userAgentMetadata: Boolean = false,
     val downloadFaviconsToggle: Boolean = false,
     val startupWebView: Boolean = false,
 )
