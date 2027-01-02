@@ -472,17 +472,17 @@ private fun BrowserContentArea(
     var pullRefreshActive by remember(tabSession.tabId) { mutableStateOf(false) }
 
     // Indikator terkait state navigasi nyata + timeout pengaman agar tidak pernah macet.
-    LaunchedEffect(pullRefreshActive) {
+    LaunchedEffect(pullRefreshActive, tabSession.tabId) {
         if (!pullRefreshActive) return@LaunchedEffect
         val started = withTimeoutOrNull(PULL_REFRESH_START_TIMEOUT_MS) {
-            snapshotFlow { latestSnapshot.value.isLoading }.first { it }
+            snapshotFlow { latestSnapshot.isLoading }.first { it }
         }
         if (started == null) {
             pullRefreshActive = false
             return@LaunchedEffect
         }
         withTimeoutOrNull(PULL_REFRESH_MAX_DURATION_MS) {
-            snapshotFlow { latestSnapshot.value.isLoading }.first { !it }
+            snapshotFlow { latestSnapshot.isLoading }.first { !it }
         }
         pullRefreshActive = false
     }
