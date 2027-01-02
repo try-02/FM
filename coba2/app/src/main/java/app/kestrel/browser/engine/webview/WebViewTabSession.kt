@@ -24,6 +24,7 @@ import app.kestrel.browser.core.model.SslErrorReason
 import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.core.model.UrlWarnings
 import app.kestrel.browser.core.model.UserPreferences
+import app.kestrel.browser.core.reader.ReaderModeParser
 import app.kestrel.browser.core.url.UrlClassifier
 import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.engine.contract.BlockedNotice
@@ -31,6 +32,7 @@ import app.kestrel.browser.engine.contract.EngineErrorState
 import app.kestrel.browser.engine.contract.ExternalAppPrompt
 import app.kestrel.browser.engine.contract.HttpWarningChallenge
 import app.kestrel.browser.engine.contract.PermissionPrompt
+import app.kestrel.browser.engine.contract.ReaderModeError
 import app.kestrel.browser.engine.contract.SslErrorChallenge
 import app.kestrel.browser.engine.contract.TabLifecycleState
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
@@ -103,6 +105,7 @@ class WebViewTabSession(
     private var currentIsProfileIsolated = initialProfileIsolated
     private var webViewIdentity: WebViewIdentity? = null
     private var isDesktopModeEnabled = false
+    private var readerRequestGeneration = 0L
 
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -149,6 +152,7 @@ class WebViewTabSession(
         ) {
             if (isDestroyed) return
             closeFindInPageInternal()
+            clearReaderModeInternal()
             isPageCommittedInCurrentLoad = false
             lastRecordedHistoryUrl = null
             val shieldActive = computeShieldActiveForUrl(url)
@@ -943,6 +947,70 @@ class WebViewTabSession(
         }
     }
 
+    override fun openReaderMode() {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            val current = _state.value
+            if (current.readerArticle != null || current.isReaderModeLoading) return@runOnMain
+            if (!isReaderModeAllowed(current)) {
+                failReaderMode(ReaderModeError.UNSUPPORTED_PAGE)
+                return@runOnMain
+            }
+            val wv = webView
+            if (wv == null) {
+                failReaderMode(ReaderModeError.UNSUPPORTED_PAGE)
+                return@runOnMain
+            }
+            val jsEnabled = try {
+                wv.settings.javaScriptEnabled
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed reading javaScriptEnabled for reader mode" }
+                preferencesProvider().javaScriptEnabled
+            }
+            if (!jsEnabled) {
+                // Jangan pernah menyalakan JavaScript diam-diam.
+                failReaderMode(ReaderModeError.JS_DISABLED)
+                return@runOnMain
+            }
+            val sourceUrl = UrlSanitizer.sanitizeIncomingExternalUrl(
+                current.currentUrl.takeIf { it.isNotBlank() } ?: lastTargetUrl,
+            )
+            if (sourceUrl == null || !ReaderModeParser.isEligibleUrl(sourceUrl)) {
+                failReaderMode(ReaderModeError.UNSUPPORTED_PAGE)
+                return@runOnMain
+            }
+            closeFindInPageInternal()
+            readerRequestGeneration += 1L
+            val generation = readerRequestGeneration
+            _state.update { it.copy(isReaderModeLoading = true, readerModeError = null) }
+            try {
+                wv.evaluateJavascript(ReaderExtractionScript.SCRIPT) { rawResult ->
+                    onReaderExtractionResult(generation, sourceUrl, rawResult)
+                }
+            } catch (t: Throwable) {
+                KestrelLog.w(TAG, t) { "Failed to evaluate reader extraction script" }
+                if (generation == readerRequestGeneration) {
+                    failReaderMode(ReaderModeError.UNSUPPORTED_PAGE)
+                }
+            }
+        }
+    }
+
+    override fun closeReaderMode() {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            clearReaderModeInternal()
+        }
+    }
+
+    override fun consumeReaderModeError() {
+        runOnMain {
+            if (isDestroyed) return@runOnMain
+            if (_state.value.readerModeError == null) return@runOnMain
+            _state.update { it.copy(readerModeError = null) }
+        }
+    }
+
     override fun attachToHost(container: ViewGroup) {
         runOnMain {
             if (isDestroyed) return@runOnMain
@@ -1174,6 +1242,7 @@ class WebViewTabSession(
         chromeClient.denyAndClearAllPendingPermissions()
         closeFindInPageInternal()
         exitFullscreenInternal()
+        clearReaderModeInternal()
         pendingSslFailingUrl = null
         savedNormalWebViewState = null
         isPageCommittedInCurrentLoad = false
@@ -1296,6 +1365,7 @@ class WebViewTabSession(
         webViewClient.clearPendingStateForStartPage()
         closeFindInPageInternal()
         exitFullscreenInternal()
+        clearReaderModeInternal()
         resetShieldStatsInternal()
         isPageCommittedInCurrentLoad = false
         lastRecordedHistoryUrl = null
@@ -1409,6 +1479,7 @@ class WebViewTabSession(
     private fun teardownWebViewInstance() {
         exitFullscreenInternal()
         closeFindInPageInternal()
+        clearReaderModeInternal()
         val wv = webView
         if (wv == null) {
             if (hasRegisteredPrivateWebView) {
@@ -1449,6 +1520,7 @@ class WebViewTabSession(
         // Tutup sesi fullscreen sebelumnya (bila ada) tepat satu kali sebelum memasang yang baru.
         exitFullscreenInternal()
         closeFindInPageInternal()
+        clearReaderModeInternal()
         chromeClient.denyAndClearAllPendingPermissions()
         fullscreenView = view
         fullscreenCallback = callback
@@ -1509,6 +1581,73 @@ class WebViewTabSession(
             KestrelLog.w(TAG, t) { "Failed clearing find-in-page matches" }
         }
         _state.update { it.copy(findInPageState = null) }
+    }
+
+    private fun isReaderModeAllowed(snapshot: TabNavigationSnapshot): Boolean {
+        return !snapshot.isOnStartPage &&
+            !snapshot.isRendererDead &&
+            !snapshot.isFullscreen &&
+            snapshot.pendingSslError == null &&
+            snapshot.pendingHttpWarning == null &&
+            snapshot.loadError == null &&
+            _lifecycleState != TabLifecycleState.DISCARDED
+    }
+
+    private fun onReaderExtractionResult(generation: Long, sourceUrl: String, rawResult: String?) {
+        if (isDestroyed) return
+        // Stale-callback guard: generasi lama wajib diabaikan tanpa menyentuh state.
+        if (generation != readerRequestGeneration) return
+        val current = _state.value
+        if (!current.isReaderModeLoading) return
+        if (!isReaderModeAllowed(current)) {
+            failReaderMode(ReaderModeError.UNSUPPORTED_PAGE)
+            return
+        }
+        val activeUrl = UrlSanitizer.sanitizeIncomingExternalUrl(current.currentUrl)
+        if (activeUrl != sourceUrl) {
+            failReaderMode(ReaderModeError.UNSUPPORTED_PAGE)
+            return
+        }
+        val article = ReaderModeParser.parseEvaluateJavascriptResult(rawResult, sourceUrl)
+        if (article == null) {
+            failReaderMode(ReaderModeError.UNSUPPORTED_PAGE)
+            return
+        }
+        _state.update {
+            it.copy(
+                readerArticle = article,
+                isReaderModeLoading = false,
+                readerModeError = null,
+            )
+        }
+    }
+
+    private fun failReaderMode(error: ReaderModeError) {
+        _state.update {
+            it.copy(
+                readerArticle = null,
+                isReaderModeLoading = false,
+                readerModeError = error,
+            )
+        }
+    }
+
+    private fun clearReaderModeInternal() {
+        readerRequestGeneration += 1L
+        val current = _state.value
+        if (current.readerArticle == null &&
+            !current.isReaderModeLoading &&
+            current.readerModeError == null
+        ) {
+            return
+        }
+        _state.update {
+            it.copy(
+                readerArticle = null,
+                isReaderModeLoading = false,
+                readerModeError = null,
+            )
+        }
     }
 
     private fun sanitizeFindQuery(raw: String): String {

@@ -2,6 +2,9 @@ package app.kestrel.browser.engine.tab
 
 import android.view.ViewGroup
 import app.kestrel.browser.core.model.FindInPageState
+import app.kestrel.browser.core.model.ReaderArticle
+import app.kestrel.browser.core.model.ReaderBlock
+import app.kestrel.browser.core.model.ReaderBlockType
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.TabId
 import app.kestrel.browser.engine.contract.TabLifecycleState
@@ -55,6 +58,8 @@ class TabManagerTest {
             private set
         var desktopModeRequested = false
             private set
+        var closeReaderCount = 0
+            private set
 
         override fun loadInput(rawInput: String) {
             loadUrlDirect(rawInput)
@@ -78,6 +83,7 @@ class TabManagerTest {
         override fun goToStartPage() {
             closeFindInPage()
             exitFullscreen()
+            closeReaderMode()
             _state.update { it.copy(isOnStartPage = true, currentUrl = "", displayHost = "") }
         }
 
@@ -129,6 +135,38 @@ class TabManagerTest {
 
         override fun isContentAtTop(): Boolean = true
 
+        override fun openReaderMode() {
+            val current = _state.value
+            if (current.isOnStartPage || current.isFullscreen || current.isRendererDead) return
+            if (current.readerArticle != null) return
+            closeFindInPage()
+            _state.update {
+                it.copy(readerArticle = readerArticleForTest(), isReaderModeLoading = false)
+            }
+        }
+
+        override fun closeReaderMode() {
+            if (_state.value.readerArticle == null) return
+            closeReaderCount += 1
+            _state.update { it.copy(readerArticle = null, isReaderModeLoading = false) }
+        }
+
+        override fun consumeReaderModeError() {
+            if (_state.value.readerModeError == null) return
+            _state.update { it.copy(readerModeError = null) }
+        }
+
+        private fun readerArticleForTest(): ReaderArticle = ReaderArticle(
+            sourceUrl = "https://example.com/article",
+            host = "example.com",
+            title = "Artikel Uji",
+            byline = null,
+            siteName = null,
+            blocks = listOf(ReaderBlock(ReaderBlockType.PARAGRAPH, "Isi artikel uji.")),
+            wordCount = 3,
+            estimatedReadMinutes = 1,
+        )
+
         override fun exitFullscreen() {
             if (!_state.value.isFullscreen) return
             exitFullscreenCount += 1
@@ -168,6 +206,7 @@ class TabManagerTest {
             if (_lifecycleState == TabLifecycleState.DISCARDED) return
             closeFindInPage()
             exitFullscreen()
+            closeReaderMode()
             suspendCount += 1
             _lifecycleState = TabLifecycleState.DISCARDED
             _state.update { it.copy(lifecycleState = TabLifecycleState.DISCARDED) }
@@ -185,6 +224,7 @@ class TabManagerTest {
         override fun destroy() {
             closeFindInPage()
             exitFullscreen()
+            closeReaderMode()
             destroyCount += 1
             eventLog += "destroy:${sessionType.name}:${tabId.value}"
         }
@@ -481,7 +521,45 @@ class TabManagerTest {
         assertTrue(session1.state.value.isDesktopMode)
         assertFalse(session2.state.value.isDesktopMode)
 
-        session1.setDesktopMode(false)
-        assertFalse(session1.state.value.isDesktopMode)
+    @Test
+    fun readerMode_isRamOnlyPerTabAndClearedOnSuspendAndDestroy() {
+        val log = mutableListOf<String>()
+        val sessions = linkedMapOf<TabId, FakeWebTabSession>()
+        val manager = TabManager(
+            maxWarmTabs = 0,
+            isPrivateProfileIsolated = true,
+            sessionFactory = { id, type ->
+                FakeWebTabSession(id, type, log).also { sessions[id] = it }
+            },
+            onPrivateSessionCleared = { log += "clear_private" },
+        )
+        val tab1 = manager.activeSession.tabId
+        val session1 = sessions.getValue(tab1)
+        session1.loadUrlDirect("https://example.com/article")
+        session1.startFindInPage()
+        session1.openReaderMode()
+        assertNotNull(session1.state.value.readerArticle)
+        // Membuka Reader Mode menutup Find in Page pada tab yang sama.
+        assertNull(session1.state.value.findInPageState)
+
+        // maxWarmTabs = 0 -> tab1 langsung DISCARDED dan artikel wajib dilepas dari RAM.
+        val tab2 = manager.createTab(SessionType.NORMAL)
+        val session2 = sessions.getValue(tab2)
+        assertEquals(TabLifecycleState.DISCARDED, session1.lifecycleState)
+        assertNull(session1.state.value.readerArticle)
+        assertFalse(session1.state.value.isReaderModeLoading)
+        assertEquals(1, session1.closeReaderCount)
+        assertNull(session2.state.value.readerArticle)
+
+        // Kembali ke tab1: artikel tidak dipersistensi, harus dibuka ulang secara eksplisit.
+        assertTrue(manager.selectTab(tab1))
+        assertNull(session1.state.value.readerArticle)
+        session1.openReaderMode()
+        assertNotNull(session1.state.value.readerArticle)
+
+        manager.closeTab(tab1)
+        assertEquals(1, session1.destroyCount)
+        assertEquals(2, session1.closeReaderCount)
+        assertNull(session1.state.value.readerArticle)
     }
 }

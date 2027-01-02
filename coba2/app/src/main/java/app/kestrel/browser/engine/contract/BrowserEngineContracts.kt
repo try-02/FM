@@ -7,6 +7,7 @@ import app.kestrel.browser.core.model.EngineLoadError
 import app.kestrel.browser.core.model.FindInPageState
 import app.kestrel.browser.core.model.InsecureHttpReason
 import app.kestrel.browser.core.model.MalformedUrlReason
+import app.kestrel.browser.core.model.ReaderArticle
 import app.kestrel.browser.core.model.SessionType
 import app.kestrel.browser.core.model.SslErrorReason
 import app.kestrel.browser.core.model.TabId
@@ -21,6 +22,12 @@ enum class TabLifecycleState {
     ACTIVE,
     WARM,
     DISCARDED,
+}
+
+/** Kegagalan ringan Reader Mode yang wajib dilaporkan jujur ke pengguna lewat Snackbar. */
+enum class ReaderModeError {
+    UNSUPPORTED_PAGE,
+    JS_DISABLED,
 }
 
 data class ClearBrowsingDataOptions(
@@ -101,6 +108,9 @@ data class TabNavigationSnapshot(
     val isDesktopMode: Boolean = false,
     val isFullscreen: Boolean = false,
     val findInPageState: FindInPageState? = null,
+    val readerArticle: ReaderArticle? = null,
+    val isReaderModeLoading: Boolean = false,
+    val readerModeError: ReaderModeError? = null,
 )
 
 interface WebTabSession {
@@ -151,6 +161,12 @@ interface WebTabSession {
     fun attachFullscreenHost(container: ViewGroup)
 
     fun detachFullscreenHost()
+
+    fun openReaderMode()
+
+    fun closeReaderMode()
+
+    fun consumeReaderModeError()
 
     fun attachToHost(container: ViewGroup)
     fun detachFromHost()

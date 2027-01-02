@@ -119,6 +119,8 @@ import app.kestrel.browser.ui.overlays.InsecureHttpInterstitial
 import app.kestrel.browser.ui.overlays.PermissionPromptDialog
 import app.kestrel.browser.ui.overlays.SiteInfoSheet
 import app.kestrel.browser.ui.overlays.SslErrorInterstitial
+import app.kestrel.browser.ui.reader.ReaderModeLoadingIndicator
+import app.kestrel.browser.ui.reader.ReaderModeOverlay
 import app.kestrel.browser.ui.settings.SettingsScreen
 import app.kestrel.browser.ui.tabs.TabSwitcherSheet
 import app.kestrel.browser.ui.theme.KestrelThemeDefaults
@@ -209,7 +211,15 @@ fun BrowserScreen(
         uiState.isSettingsScreenOpen ||
             uiState.isLibrarySheetOpen ||
             uiState.isTabSwitcherOpen ||
-            uiState.isSiteInfoSheetOpen
+            uiState.isSiteInfoSheetOpen ||
+            snapshot.readerArticle != null
+    val toggleReaderMode: () -> Unit = {
+        if (snapshot.readerArticle != null) {
+            tabSession.closeReaderMode()
+        } else {
+            tabSession.openReaderMode()
+        }
+    }
 
     // Jangan biarkan customView fullscreen yatim di belakang overlay lain.
     LaunchedEffect(hasFullScreenOverlay, uiState.isClearDataDialogOpen, snapshot.isFullscreen) {
@@ -231,6 +241,7 @@ fun BrowserScreen(
                         if (isWideLayout) {
                             WideTopBrowserToolbar(
                                 uiState = uiState,
+                                onToggleReaderMode = toggleReaderMode,
                                 onOmniboxFocusChanged = onOmniboxFocusChanged,
                                 onOmniboxTextChanged = onOmniboxTextChanged,
                                 onSubmitOmnibox = onSubmitOmnibox,
@@ -260,6 +271,7 @@ fun BrowserScreen(
                             CompactBrowserToolbar(
                                 uiState = uiState,
                                 isTop = true,
+                                onToggleReaderMode = toggleReaderMode,
                                 onOmniboxFocusChanged = onOmniboxFocusChanged,
                                 onOmniboxTextChanged = onOmniboxTextChanged,
                                 onSubmitOmnibox = onSubmitOmnibox,
@@ -312,6 +324,13 @@ fun BrowserScreen(
                             onFocusOmnibox = { onOmniboxFocusChanged(true) },
                             onDismissBlockedNotice = { tabSession.dismissBlockedNotice() },
                         )
+                        if (snapshot.isReaderModeLoading) {
+                            ReaderModeLoadingIndicator(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp),
+                            )
+                        }
                         if (!hasFullScreenOverlay) {
                             SnackbarHost(
                                 hostState = snackbarHostState,
@@ -330,6 +349,7 @@ fun BrowserScreen(
                         CompactBrowserToolbar(
                             uiState = uiState,
                             isTop = false,
+                            onToggleReaderMode = toggleReaderMode,
                             onOmniboxFocusChanged = onOmniboxFocusChanged,
                             onOmniboxTextChanged = onOmniboxTextChanged,
                             onSubmitOmnibox = onSubmitOmnibox,
@@ -417,6 +437,15 @@ fun BrowserScreen(
                 onConfirmResetDefaults = onResetSettingsDefaults,
                 onClose = onCloseSettingsScreen,
             )
+        }
+        snapshot.readerArticle?.let { article ->
+            key(tabSession.tabId) {
+                ReaderModeOverlay(
+                    article = article,
+                    onClose = { tabSession.closeReaderMode() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         if (snapshot.isFullscreen) {
             key(tabSession.tabId) {
@@ -1088,6 +1117,7 @@ private fun BrowserProgressStrip(
 private fun CompactBrowserToolbar(
     uiState: BrowserUiState,
     isTop: Boolean,
+    onToggleReaderMode: () -> Unit,
     onOmniboxFocusChanged: (Boolean) -> Unit,
     onOmniboxTextChanged: (String) -> Unit,
     onSubmitOmnibox: () -> Unit,
@@ -1159,6 +1189,7 @@ private fun CompactBrowserToolbar(
                     uiState = uiState,
                     expanded = uiState.isOverflowMenuOpen,
                     showNavigationItems = true,
+                    onToggleReaderMode = onToggleReaderMode,
                     onExpandedChange = onOverflowMenuOpenChanged,
                     onBackClick = onBackClick,
                     onForwardClick = onForwardClick,
@@ -1183,6 +1214,7 @@ private fun CompactBrowserToolbar(
 @Composable
 private fun WideTopBrowserToolbar(
     uiState: BrowserUiState,
+    onToggleReaderMode: () -> Unit,
     onOmniboxFocusChanged: (Boolean) -> Unit,
     onOmniboxTextChanged: (String) -> Unit,
     onSubmitOmnibox: () -> Unit,
@@ -1283,6 +1315,7 @@ private fun WideTopBrowserToolbar(
                 uiState = uiState,
                 expanded = uiState.isOverflowMenuOpen,
                 showNavigationItems = false,
+                onToggleReaderMode = onToggleReaderMode,
                 onExpandedChange = onOverflowMenuOpenChanged,
                 onBackClick = onBackClick,
                 onForwardClick = onForwardClick,
@@ -1620,6 +1653,7 @@ private fun OmniboxBar(
 @Composable
 private fun OverflowMenuAnchor(
     uiState: BrowserUiState,
+    onToggleReaderMode: () -> Unit,
     expanded: Boolean,
     showNavigationItems: Boolean,
     onExpandedChange: (Boolean) -> Unit,
@@ -1649,6 +1683,9 @@ private fun OverflowMenuAnchor(
         snapshot.pendingSslError == null &&
         snapshot.pendingHttpWarning == null &&
         snapshot.loadError == null
+    // Tetap dapat diklik saat JavaScript mati agar pengguna menerima pesan jujur,
+    // bukan tombol mati tanpa penjelasan.
+    val canUseReaderMode = canUseFindInPage
     Box {
         IconButton(
             onClick = { onExpandedChange(true) },
@@ -1802,6 +1839,40 @@ private fun OverflowMenuAnchor(
                 onClick = {
                     onExpandedChange(false)
                     onStartFindInPage()
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(
+                            if (snapshot.readerArticle != null) {
+                                R.string.menu_reader_mode_close
+                            } else {
+                                R.string.menu_reader_mode
+                            },
+                        ),
+                        color = if (snapshot.readerArticle != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_article),
+                        contentDescription = null,
+                        tint = if (snapshot.readerArticle != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                },
+                enabled = canUseReaderMode,
+                onClick = {
+                    onExpandedChange(false)
+                    onToggleReaderMode()
                 },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

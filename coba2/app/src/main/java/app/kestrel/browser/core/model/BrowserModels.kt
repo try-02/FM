@@ -72,6 +72,34 @@ data class FindInPageState(
     }
 }
 
+enum class ReaderBlockType {
+    HEADING_2,
+    HEADING_3,
+    PARAGRAPH,
+    LIST_ITEM,
+    QUOTE,
+}
+
+data class ReaderBlock(
+    val type: ReaderBlockType,
+    val text: String,
+)
+
+/**
+ * Artikel Reader Mode: 100% RAM per-tab, tidak pernah ditulis ke Room/DataStore.
+ * Seluruh teks sudah disanitasi (kontrol/BiDi dibuang, panjang dibatasi) oleh ReaderModeParser.
+ */
+data class ReaderArticle(
+    val sourceUrl: String,
+    val host: String,
+    val title: String,
+    val byline: String?,
+    val siteName: String?,
+    val blocks: List<ReaderBlock>,
+    val wordCount: Int,
+    val estimatedReadMinutes: Int,
+)
+
 data class UrlWarnings(
     val hasUserInfo: Boolean = false,
     val isPunycodeOrNonAsciiHost: Boolean = false,

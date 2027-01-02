@@ -282,4 +282,19 @@
     <string name="find_in_page_cd_close">Tutup pencarian di halaman</string>
     <string name="pull_refresh_cd_loading">Memuat ulang halaman</string>
     <string name="blocked_malformed_title">Alamat tidak valid diblokir</string>
+    <!-- Fase 5A-2: Reader Mode native Compose -->
+    <string name="menu_reader_mode">Mode Baca</string>
+    <string name="menu_reader_mode_close">Tutup Mode Baca</string>
+    <string name="snackbar_reader_requires_js">Mode Baca memerlukan JavaScript aktif</string>
+    <string name="snackbar_reader_unavailable">Mode Baca tidak tersedia untuk halaman ini</string>
+    <string name="reader_title">Mode Baca</string>
+    <string name="reader_cd_close">Tutup Mode Baca</string>
+    <string name="reader_font_sans">Sans</string>
+    <string name="reader_font_serif">Serif</string>
+    <string name="reader_cd_toggle_font">Ganti jenis huruf artikel</string>
+    <string name="reader_cd_decrease_font">Perkecil ukuran teks artikel</string>
+    <string name="reader_cd_increase_font">Perbesar ukuran teks artikel</string>
+    <string name="reader_read_time_format">~%1$d mnt baca</string>
+    <string name="reader_word_count_format">%1$d kata</string>
+    <string name="reader_loading">Menyiapkan Mode Baca</string>
 </resources>

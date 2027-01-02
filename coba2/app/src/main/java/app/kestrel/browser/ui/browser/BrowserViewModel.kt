@@ -16,6 +16,7 @@ import app.kestrel.browser.core.url.UrlSanitizer
 import app.kestrel.browser.data.db.BookmarkEntity
 import app.kestrel.browser.data.db.HistoryEntity
 import app.kestrel.browser.engine.contract.ClearBrowsingDataOptions
+import app.kestrel.browser.engine.contract.ReaderModeError
 import app.kestrel.browser.engine.contract.TabNavigationSnapshot
 import app.kestrel.browser.engine.contract.WebTabSession
 import app.kestrel.browser.engine.tab.TabManager
@@ -81,6 +82,7 @@ data class BrowserUiState(
             isOverflowMenuOpen ||
             isSiteInfoSheetOpen ||
             tabSnapshot.isFullscreen ||
+            tabSnapshot.readerArticle != null ||
             tabSnapshot.findInPageState != null ||
             tabSnapshot.pendingExternalApp != null ||
             tabSnapshot.pendingPermission != null ||
@@ -189,6 +191,23 @@ class BrowserViewModel(
             appContainer.webNewTabEvents.collect {
                 emitSnackbar(R.string.snackbar_new_tab_opened)
             }
+        }
+        viewModelScope.launch {
+            tabManager.state
+                .map { it.activeTabId }
+                .distinctUntilChanged()
+                .flatMapLatest { tabManager.activeSession.state }
+                .map { it.readerModeError }
+                .distinctUntilChanged()
+                .collect { error ->
+                    if (error == null) return@collect
+                    val messageResId = when (error) {
+                        ReaderModeError.JS_DISABLED -> R.string.snackbar_reader_requires_js
+                        ReaderModeError.UNSUPPORTED_PAGE -> R.string.snackbar_reader_unavailable
+                    }
+                    emitSnackbar(messageResId)
+                    tabManager.activeSession.consumeReaderModeError()
+                }
         }
     }
 
@@ -593,9 +612,9 @@ class BrowserViewModel(
     /**
      * Prioritas Back (Fase 5A-1):
      * 1 ClearDataDialog -> 2 Settings -> 3 Library -> 4 TabSwitcher -> 5 OverflowMenu ->
-     * 6 SiteInfoSheet -> 7 FullscreenVideo -> 8 ExternalApp -> 9 Permission ->
-     * 10 FindInPage -> 11 BlockedBanner -> 12 Omnibox -> 13 WebView goBack ->
-     * 14 StartPage -> 15 false (Predictive Back exit).
+     * 6 SiteInfoSheet -> 7 FullscreenVideo -> 8 ReaderMode -> 9 ExternalApp ->
+     * 10 Permission -> 11 FindInPage -> 12 BlockedBanner -> 13 Omnibox ->
+     * 14 WebView goBack -> 15 StartPage -> 16 false (Predictive Back exit).
      */
     fun handleBackPressed(): Boolean {
         val current = _uiState.value
@@ -628,6 +647,10 @@ class BrowserViewModel(
         }
         if (snapshot.isFullscreen) {
             session.exitFullscreen()
+            return true
+        }
+        if (snapshot.readerArticle != null) {
+            session.closeReaderMode()
             return true
         }
         if (snapshot.pendingExternalApp != null) {
@@ -682,9 +705,9 @@ class BrowserViewModel(
     }
 
     private fun emitSnackbar(@StringRes messageResId: Int) {
-        _uiState.update {
-            it.copy(snackbarEvent = BrowserSnackbarEvent(messageResId = messageResId))
-        }
+        // Dibuat di luar lambda update agar retry CAS tidak menghasilkan id berbeda.
+        val event = BrowserSnackbarEvent(messageResId = messageResId)
+        _uiState.update { it.copy(snackbarEvent = event) }
     }
 
     companion object {
