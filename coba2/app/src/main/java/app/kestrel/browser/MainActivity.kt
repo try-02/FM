@@ -220,11 +220,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * CreateDocument dengan MIME spesifik per unduhan. Constructor tanpa argumen deprecated dan
- * wildcard "*/*" merusak penanganan ekstensi otomatis, sehingga MIME di-set lewat createIntent
- * (open + @CallSuper) dengan tetap memanggil super lebih dulu.
- */
+// CreateDocument dengan MIME spesifik per unduhan. Constructor tanpa argumen deprecated dan
+// wildcard "*/*" merusak penanganan ekstensi otomatis, sehingga MIME di-set lewat createIntent
+// (open + @CallSuper) dengan tetap memanggil super lebih dulu.
 private class KestrelCreateDocumentContract(
     private val mimeTypeProvider: () -> String,
 ) : ActivityResultContracts.CreateDocument(DownloadSanitizer.FALLBACK_MIME_TYPE) {
